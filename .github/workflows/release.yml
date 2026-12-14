@@ -1,0 +1,112 @@
+name: Android release
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: android-release
+      cancel-in-progress: false
+    env:
+      ANDROID_API: '35'
+      BUILD_TOOLS_VERSION: '35.0.0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Check release version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          manifest=$(<AndroidManifest.xml)
+          pattern='android:versionName="((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))"'
+          if [[ ! $manifest =~ $pattern ]]; then
+            echo 'Expected a numeric major.minor.patch versionName' >&2
+            exit 1
+          fi
+          version=${BASH_REMATCH[1]}
+          tag="v$version"
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$tag" <<< "$refs"; then
+            echo "$tag already exists; skipping release."
+            exit 0
+          fi
+          printf 'name=%s\ntag=%s\n' "$version" "$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        if: steps.version.outputs.tag != ''
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build APK
+        if: steps.version.outputs.tag != ''
+        id: build
+        run: |
+          export ANDROID_PLATFORM="$ANDROID_HOME/platforms/android-$ANDROID_API"
+          export ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+          if [[ ! -f "$ANDROID_PLATFORM/android.jar" || ! -x "$ANDROID_BUILD_TOOLS/apksigner" ]]; then
+            echo "Missing Android SDK platform $ANDROID_API or build tools $BUILD_TOOLS_VERSION on the runner" >&2
+            exit 1
+          fi
+          apk=$(bash build.sh)
+          printf 'unsigned=%s\n' "$apk" >> "$GITHUB_OUTPUT"
+
+      - name: Sign and verify APK
+        if: steps.version.outputs.tag != ''
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          UNSIGNED_APK: ${{ steps.build.outputs.unsigned }}
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          signing_key=$SIGNING_KEY
+          unset SIGNING_KEY
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/tv-feed-key.XXXXXXXX")
+          trap 'rm -f -- "$keystore"' EXIT
+          if ! jq -er '.keystore | strings | select(length > 0)' <<< "$signing_key" 2>/dev/null \
+              | base64 --decode > "$keystore" 2>/dev/null || [[ ! -s $keystore ]]; then
+            echo 'SIGNING_KEY must contain a Base64 keystore' >&2
+            exit 1
+          fi
+          if ! password=$(jq -er '.password | strings | select(length > 0 and (explode | all(. >= 32)))' \
+              <<< "$signing_key" 2>/dev/null); then
+            echo 'SIGNING_KEY must contain a nonempty password without control characters' >&2
+            exit 1
+          fi
+          unset signing_key
+          apksigner="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION/apksigner"
+          apk="$RUNNER_TEMP/tv-feed-$VERSION.apk"
+          if ! TV_FEED_KEY_PASS=$password "$apksigner" sign --ks "$keystore" --ks-type PKCS12 \
+              --ks-pass env:TV_FEED_KEY_PASS --out "$apk" "$UNSIGNED_APK" >/dev/null 2>&1; then
+            echo 'APK signing failed; check SIGNING_KEY' >&2
+            exit 1
+          fi
+          unset password
+          "$apksigner" verify "$apk"
+
+      - name: Create tag and publish release
+        if: steps.version.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          gh release create "$TAG" "$RUNNER_TEMP/tv-feed-$VERSION.apk" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
