@@ -127,7 +127,7 @@ final class Configs {
         return bytes;
     }
 
-    static void resolveRelativeUrls(JSONObject config, URL base) throws Exception {
+    static void resolveRelativeUrls(JSONObject config, URL base) throws JSONException, MalformedURLException {
         resolveFields(config, base, "spider", "wallpaper", "logo");
         JSONArray sites = config.getJSONArray("sites");
         for (int i = 0; i < sites.length(); i++) {
@@ -135,7 +135,8 @@ final class Configs {
         }
     }
 
-    private static void resolveFields(JSONObject object, URL base, String... fields) throws Exception {
+    private static void resolveFields(JSONObject object, URL base, String... fields)
+            throws JSONException, MalformedURLException {
         for (String field : fields) {
             Object raw = object.opt(field);
             if (!(raw instanceof String)) continue;

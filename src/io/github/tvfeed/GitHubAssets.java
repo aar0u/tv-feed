@@ -93,6 +93,18 @@ final class GitHubAssets {
         return sites;
     }
 
+    static byte[] encodeSubscription(String json) {
+        // FongMi resolves ./ paths before parsing JSON; leave unrelated slash escapes intact.
+        if (json.contains(".\\/js\\/")) {
+            for (Asset asset : Asset.values()) {
+                if (!asset.path.startsWith("js/")) continue;
+                String api = "\"api\":\"./" + asset.path + "\"";
+                json = json.replace(api.replace("/", "\\/"), api);
+            }
+        }
+        return json.getBytes(StandardCharsets.UTF_8);
+    }
+
     private byte[] remote(URL url) throws IOException {
         if (downloading || System.nanoTime() - retryAt < 0) return null;
         downloading = true;

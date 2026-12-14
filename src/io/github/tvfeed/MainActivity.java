@@ -13,6 +13,7 @@ import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -20,43 +21,37 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 public final class MainActivity extends Activity {
-    private static final String PREFS = "service";
-    private static final String ENABLED = "enabled";
-    private static final String SOURCES = "sources";
     private final GitHubAssets assets = new GitHubAssets(path -> getAssets().open(path));
+    private FeedSettings settings;
     private TextView serviceStatus;
+    private Button serviceButton;
+    private boolean switchingService;
     private final BroadcastReceiver statusReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             renderStatus();
         }
     };
 
-    static String sources(Context context) {
-        return context.getSharedPreferences(PREFS, MODE_PRIVATE).getString(SOURCES, "");
-    }
-
-    static boolean keepRunning(Context context) {
-        return context.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(ENABLED, false);
-    }
-
-    private void setKeepRunning(boolean enabled) {
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(ENABLED, enabled).apply();
-    }
-
-    private void start(boolean temporary) {
-        setKeepRunning(!temporary);
+    private void setServiceRunning(boolean running) {
+        switchingService = true;
         Intent intent = new Intent(this, ConfigService.class);
-        if (temporary) intent.setAction(ConfigService.TEMPORARY);
+        if (!running) {
+            if (stopService(intent)) serviceStatus.setText("Service: stopping…");
+            else renderStatus();
+            return;
+        }
         serviceStatus.setText("Service: starting…");
         try {
             startForegroundService(intent);
         } catch (IllegalStateException | SecurityException error) {
+            switchingService = false;
             serviceStatus.setText("Service: could not start");
         }
     }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        settings = new FeedSettings(this);
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         int inset = Math.round(24 * getResources().getDisplayMetrics().density);
@@ -75,7 +70,7 @@ public final class MainActivity extends Activity {
         info.setTextSize(18);
         content.addView(info);
 
-        String[] saved = sources(this).split("\n", -1);
+        String[] saved = settings.sources().split("\n", -1);
         int uri = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
         EditText primary = field(content, "Primary subscription URL", saved[0], uri);
         EditText secondary = field(content, "Secondary subscription URL", get(saved, 1), uri);
@@ -99,17 +94,17 @@ public final class MainActivity extends Activity {
         serviceStatus.setTextSize(18);
         serviceStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         content.addView(serviceStatus);
-        button(content, "Start temporarily").setOnClickListener(view -> {
-            if (saveSources(primary, secondary, include, exclude)) start(true);
+        serviceButton = button(content, "Start service");
+        serviceButton.setOnClickListener(view -> {
+            if (switchingService) return;
+            boolean running = ConfigService.status() == ConfigService.Status.RUNNING;
+            if (running || saveSources(primary, secondary, include, exclude)) setServiceRunning(!running);
         });
-        button(content, "Keep running (start on boot)").setOnClickListener(view -> {
-            if (saveSources(primary, secondary, include, exclude)) start(false);
-        });
-        button(content, "Stop service").setOnClickListener(view -> {
-            setKeepRunning(false);
-            if (stopService(new Intent(this, ConfigService.class))) serviceStatus.setText("Service: stopping…");
-            else renderStatus();
-        });
+        CheckBox boot = new CheckBox(this);
+        boot.setText("Start on boot");
+        boot.setChecked(settings.startOnBoot());
+        boot.setOnCheckedChangeListener((view, checked) -> settings.setStartOnBoot(checked));
+        content.addView(boot);
         button(content, "Copy subscription URL").setOnClickListener(view -> {
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("FongMi", ConfigService.URL));
             Toast.makeText(this, "URL copied", Toast.LENGTH_SHORT).show();
@@ -130,12 +125,12 @@ public final class MainActivity extends Activity {
     }
 
     private void renderStatus() {
-        switch (ConfigService.status()) {
-            case TEMPORARY:
-                serviceStatus.setText("Service: running temporarily. Reload FongMi now.");
-                break;
-            case ALWAYS_ON:
-                serviceStatus.setText("Service: running (always on)");
+        switchingService = false;
+        ConfigService.Status status = ConfigService.status();
+        serviceButton.setText(status == ConfigService.Status.RUNNING ? "Stop service" : "Start service");
+        switch (status) {
+            case RUNNING:
+                serviceStatus.setText("Service: running. Reload FongMi now.");
                 break;
             case BIND_FAILED:
                 serviceStatus.setText("Service: could not listen on port " + ConfigService.PORT);
@@ -188,8 +183,7 @@ public final class MainActivity extends Activity {
         String keep = readKeywords(include);
         String drop = readKeywords(exclude);
         if (first == null || second == null || keep == null || drop == null) return false;
-        String settings = String.join("\n", first, second, keep, drop);
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(SOURCES, settings).apply();
+        settings.saveSources(String.join("\n", first, second, keep, drop));
         return true;
     }
 
@@ -231,7 +225,9 @@ public final class MainActivity extends Activity {
 
     public static final class Boot extends BroadcastReceiver {
         @Override public void onReceive(Context context, Intent intent) {
-            if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction()) && keepRunning(context)) {
+            if (!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
+            FeedSettings settings = new FeedSettings(context);
+            if (settings.startOnBoot() && !settings.sources().isEmpty()) {
                 context.startForegroundService(new Intent(context, ConfigService.class));
             }
         }

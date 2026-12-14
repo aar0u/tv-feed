@@ -64,6 +64,14 @@ public final class ConfigsTest {
         check(SiteRules.filterSettings(new String[]{"p", "s", "x", "y", "false"})[0].equals("x"),
                 "previous custom filters are preserved");
         JSONArray local = testSiteRules(filters);
+        String androidJson = "{\"sites\":[{\"api\":\".\\/js\\/9anime.js\"}],\"regex\":\"keep.\\/literal\","
+                + "\"escaped\":\"" + "\\\\" + "\\/test\"}";
+        String wire = new String(GitHubAssets.encodeSubscription(androidJson), StandardCharsets.UTF_8);
+        check(new JSONObject(wire).similar(new JSONObject(androidJson)), "wire encoding preserves JSON values");
+        JSONObject resolved = new JSONObject(wire.replace("./", "http://127.0.0.1:18788/"));
+        check(resolved.getJSONArray("sites").getJSONObject(0).getString("api")
+                .equals("http://127.0.0.1:18788/js/9anime.js"), "FongMi can expand the raw relative path");
+        check(resolved.getString("regex").equals("keep./literal"), "FongMi does not rewrite unrelated text");
         if (args.length == 2) {
             JSONArray live = Configs.fetchMerged(Configs.normalizeUrl(args[0]), Configs.normalizeUrl(args[1]),
                     local, filters[0], filters[1]).getJSONArray("sites");

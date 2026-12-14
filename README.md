@@ -5,13 +5,10 @@
 ## 使用
 
 1. 在运行 FongMi 的同一台设备上安装 TV Feed（Android 8.0+）。
-2. 确认主、副订阅 URL 和默认筛选词。**Load default URLs** 可重新加载默认地址；筛选栏留空则不按该栏筛选。选择临时或常驻模式。
+2. 确认主、副订阅 URL 和筛选词，点 **Start service**。**Load default URLs** 可重新加载默认地址；筛选栏留空则不过滤。
 3. 在 FongMi 的「点播」中填 `http://127.0.0.1:18788/`。
 
-- **Start temporarily**：切到 FongMi 后重载订阅。5 分钟内没有成功拉取则停；成功拉取后再保留 30 秒，不开机自启。
-- **Keep running (start on boot)**：常驻等待请求，开机尝试自启。**Stop service** 停止服务并取消自启。
-
-启动按钮上方显示服务状态。临时模式停止后，要重载订阅或加载 JS，先重开服务。默认 URL、站点清单和 JS 优先从 GitHub 获取，失败时用 APK 内置副本。JS 需要 FongMi 的 QuickJS。
+同一按钮启停服务；**Start on boot** 独立设置，默认关闭。默认 URL、站点清单和 JS 优先从 GitHub 获取，失败时读 APK 内置副本。要加载 JS，需安装 FongMi 的 QuickJS 模块并保持 TV Feed 运行。
 
 改地址或筛选词后，点 **Save sources** 再重载 FongMi，不用重启服务。订阅按需更新并缓存 5 分钟；上游失败时只用同一组地址和筛选规则的缓存，没有则返回 `503`。
 

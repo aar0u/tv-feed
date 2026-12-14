@@ -6,14 +6,13 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
-import android.os.Handler;
 import android.os.IBinder;
-import android.os.Looper;
 import android.os.SystemClock;
 import android.util.AtomicFile;
 import android.util.Log;
 
 import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
@@ -33,10 +32,9 @@ import java.nio.charset.StandardCharsets;
 public final class ConfigService extends Service {
     static final int PORT = 18788;
     static final String URL = "http://127.0.0.1:" + PORT + "/";
-    static final String TEMPORARY = "io.github.tvfeed.TEMPORARY";
     static final String STATUS_CHANGED = "io.github.tvfeed.STATUS_CHANGED";
 
-    enum Status { STOPPED, TEMPORARY, ALWAYS_ON, BIND_FAILED }
+    enum Status { STOPPED, RUNNING, BIND_FAILED }
 
     private static Status status = Status.STOPPED;
     private static final String TAG = "TvFeed";
@@ -45,27 +43,19 @@ public final class ConfigService extends Service {
     private static final long FRESH = 5 * 60_000L;
     private static final long RETRY = 15_000L;
     private static final int MAX_CONFIG_BYTES = 4 * 1_048_576;
-    private static final long WAIT_FOR_PULL = 5 * 60_000L;
-    private static final long WAIT_AFTER_PULL = 30_000L;
+    // Android can start a replacement service before the old request thread has exited.
+    private static final Object CACHE_LOCK = new Object();
 
-    private final Handler main = new Handler(Looper.getMainLooper());
-    private final Runnable expire = this::stopSelf;
     private final GitHubAssets assets = new GitHubAssets(path -> getAssets().open(path));
-    private boolean temporary;
     private ServerSocket server;
     private volatile Socket client;
+    private FeedSettings settings;
     private AtomicFile disk;
     private String activeSources = "";
     private byte[] cached;
     private long nextRefresh;
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
-        temporary = intent != null && TEMPORARY.equals(intent.getAction());
-        main.removeCallbacks(expire);
-        if (!temporary && !MainActivity.keepRunning(this)) {
-            stopSelf();
-            return START_NOT_STICKY;
-        }
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Subscription server",
                 NotificationManager.IMPORTANCE_LOW));
@@ -74,7 +64,7 @@ public final class ConfigService extends Service {
         startForeground(1, new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentTitle("TV Feed")
-                .setContentText((temporary ? "Temporary: " : "Always on: ") + URL)
+                .setContentText(URL)
                 .setContentIntent(open)
                 .setOngoing(true).build());
         if (server == null) {
@@ -83,6 +73,7 @@ public final class ConfigService extends Service {
                 server = listener;
                 listener.setReuseAddress(true);
                 listener.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 4);
+                settings = new FeedSettings(this);
                 disk = new AtomicFile(new File(getFilesDir(), "subscription-v4.cache"));
                 new Thread(() -> serve(listener), TAG).start();
             } catch (IOException error) {
@@ -92,9 +83,8 @@ public final class ConfigService extends Service {
                 return START_NOT_STICKY;
             }
         }
-        if (temporary) main.postDelayed(expire, WAIT_FOR_PULL);
-        updateStatus(temporary ? Status.TEMPORARY : Status.ALWAYS_ON);
-        return temporary ? START_NOT_STICKY : START_STICKY;
+        updateStatus(Status.RUNNING);
+        return START_STICKY;
     }
 
     static Status status() {
@@ -104,12 +94,6 @@ public final class ConfigService extends Service {
     private void updateStatus(Status now) {
         status = now;
         sendBroadcast(new Intent(STATUS_CHANGED).setPackage(getPackageName()));
-    }
-
-    private void pulled() {
-        if (!temporary) return;
-        main.removeCallbacks(expire);
-        main.postDelayed(expire, WAIT_AFTER_PULL);
     }
 
     private void serve(ServerSocket listener) {
@@ -156,10 +140,10 @@ public final class ConfigService extends Service {
                 if (cached == null) {
                     respond(output, "503 Service Unavailable", "{}".getBytes(StandardCharsets.UTF_8));
                 } else {
-                    respondOk(output, JSON_TYPE, cached);
+                    respond(output, "200 OK", cached);
                 }
             } else if (script != null) {
-                respondOk(output, "text/javascript; charset=utf-8", assets.read(script));
+                respond(output, "200 OK", "text/javascript; charset=utf-8", assets.read(script));
             } else {
                 respond(output, "404 Not Found", "{}".getBytes(StandardCharsets.UTF_8));
             }
@@ -167,7 +151,7 @@ public final class ConfigService extends Service {
     }
 
     private void refresh(ServerSocket listener) {
-        String sources = MainActivity.sources(this);
+        String sources = settings.sources();
         if (!sources.equals(activeSources)) {
             activeSources = sources;
             nextRefresh = 0;
@@ -179,13 +163,13 @@ public final class ConfigService extends Service {
             String[] settings = sources.split("\n", -1);
             JSONArray local = assets.read(GitHubAssets.Asset.SITES, GitHubAssets::sites);
             String[] filters = SiteRules.filterSettings(settings);
-            byte[] data = Configs.fetchMerged(settings[0], settings[1], local, filters[0], filters[1])
-                    .toString().getBytes(StandardCharsets.UTF_8);
+            JSONObject config = Configs.fetchMerged(settings[0], settings[1], local, filters[0], filters[1]);
+            byte[] data = GitHubAssets.encodeSubscription(config.toString());
             if (listener.isClosed()) return;
             if (data.length > MAX_CONFIG_BYTES) throw new IOException("Merged config too large");
             cached = data;
             cooldown = FRESH;
-            writeCache(sources, data);
+            writeCache(listener, sources, data);
         } catch (Exception error) {
             Log.w(TAG, "Config refresh or cache write failed: " + error.getClass().getSimpleName());
         } finally {
@@ -194,38 +178,39 @@ public final class ConfigService extends Service {
     }
 
     private byte[] readCache(String sources) {
-        try (DataInputStream input = new DataInputStream(disk.openRead())) {
-            if (!input.readUTF().equals(sources)) return null;
-            int length = input.readInt();
-            if (length < 1 || length > MAX_CONFIG_BYTES) throw new IOException("Invalid cache size");
-            byte[] data = new byte[length];
-            input.readFully(data);
-            return data;
-        } catch (FileNotFoundException ignored) {
-            return null;
-        } catch (IOException error) {
-            Log.w(TAG, "Could not read cached config", error);
-            return null;
+        byte[] data;
+        synchronized (CACHE_LOCK) {
+            try (DataInputStream input = new DataInputStream(disk.openRead())) {
+                if (!input.readUTF().equals(sources)) return null;
+                int length = input.readInt();
+                if (length < 1 || length > MAX_CONFIG_BYTES) throw new IOException("Invalid cache size");
+                data = new byte[length];
+                input.readFully(data);
+            } catch (FileNotFoundException ignored) {
+                return null;
+            } catch (IOException error) {
+                Log.w(TAG, "Could not read cached config", error);
+                return null;
+            }
         }
+        return GitHubAssets.encodeSubscription(new String(data, StandardCharsets.UTF_8));
     }
 
-    private void writeCache(String sources, byte[] data) throws IOException {
-        FileOutputStream file = disk.startWrite();
-        try {
-            DataOutputStream output = new DataOutputStream(file);
-            output.writeUTF(sources);
-            output.writeInt(data.length);
-            output.write(data);
-            disk.finishWrite(file);
-        } catch (IOException error) {
-            disk.failWrite(file);
-            throw error;
+    private void writeCache(ServerSocket listener, String sources, byte[] data) throws IOException {
+        synchronized (CACHE_LOCK) {
+            if (listener.isClosed()) return;
+            FileOutputStream file = disk.startWrite();
+            try {
+                DataOutputStream output = new DataOutputStream(file);
+                output.writeUTF(sources);
+                output.writeInt(data.length);
+                output.write(data);
+                disk.finishWrite(file);
+            } catch (IOException error) {
+                disk.failWrite(file);
+                throw error;
+            }
         }
-    }
-
-    private void respondOk(OutputStream output, String type, byte[] data) throws IOException {
-        respond(output, "200 OK", type, data);
-        main.post(this::pulled);
     }
 
     private static void respond(OutputStream output, String status, byte[] data) throws IOException {
@@ -241,8 +226,6 @@ public final class ConfigService extends Service {
     }
 
     @Override public void onDestroy() {
-        temporary = false;
-        main.removeCallbacks(expire);
         if (server != null) try { server.close(); } catch (IOException ignored) {}
         Socket socket = client;
         if (socket != null) try { socket.close(); } catch (IOException ignored) {}
