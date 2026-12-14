@@ -6,6 +6,8 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
@@ -17,14 +19,17 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import org.json.JSONObject;
-
-import java.io.InputStream;
-
 public final class MainActivity extends Activity {
     private static final String PREFS = "service";
     private static final String ENABLED = "enabled";
     private static final String SOURCES = "sources";
+    private final GitHubAssets assets = new GitHubAssets(path -> getAssets().open(path));
+    private TextView serviceStatus;
+    private final BroadcastReceiver statusReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            renderStatus();
+        }
+    };
 
     static String sources(Context context) {
         return context.getSharedPreferences(PREFS, MODE_PRIVATE).getString(SOURCES, "");
@@ -42,7 +47,12 @@ public final class MainActivity extends Activity {
         setKeepRunning(!temporary);
         Intent intent = new Intent(this, ConfigService.class);
         if (temporary) intent.setAction(ConfigService.TEMPORARY);
-        startForegroundService(intent);
+        serviceStatus.setText("Service: starting…");
+        try {
+            startForegroundService(intent);
+        } catch (IllegalStateException | SecurityException error) {
+            serviceStatus.setText("Service: could not start");
+        }
     }
 
     @Override public void onCreate(Bundle state) {
@@ -82,8 +92,13 @@ public final class MainActivity extends Activity {
                 Toast.makeText(this, "Sources saved", Toast.LENGTH_SHORT).show();
             }
         });
-        button(content, "Load default URLs").setOnClickListener(view -> loadDefaults(primary, secondary));
-        if (saved[0].isEmpty() && get(saved, 1).isEmpty()) loadDefaults(primary, secondary);
+        Button defaults = button(content, "Load default URLs");
+        defaults.setOnClickListener(view -> loadDefaults(defaults, primary, secondary));
+        if (saved[0].isEmpty() && get(saved, 1).isEmpty()) loadDefaults(defaults, primary, secondary);
+        serviceStatus = new TextView(this);
+        serviceStatus.setTextSize(18);
+        serviceStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        content.addView(serviceStatus);
         button(content, "Start temporarily").setOnClickListener(view -> {
             if (saveSources(primary, secondary, include, exclude)) start(true);
         });
@@ -92,7 +107,8 @@ public final class MainActivity extends Activity {
         });
         button(content, "Stop service").setOnClickListener(view -> {
             setKeepRunning(false);
-            stopService(new Intent(this, ConfigService.class));
+            if (stopService(new Intent(this, ConfigService.class))) serviceStatus.setText("Service: stopping…");
+            else renderStatus();
         });
         button(content, "Copy subscription URL").setOnClickListener(view -> {
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("FongMi", ConfigService.URL));
@@ -100,14 +116,61 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void loadDefaults(EditText primary, EditText secondary) {
-        try (InputStream input = getAssets().open("defaults.json")) {
-            String[] urls = Configs.defaults(new JSONObject(Configs.readText(input)));
-            primary.setText(urls[0]);
-            secondary.setText(urls[1]);
-        } catch (Exception error) {
-            Toast.makeText(this, "Could not load default URLs. Enter them manually.", Toast.LENGTH_LONG).show();
+    @Override protected void onStart() {
+        super.onStart();
+        IntentFilter filter = new IntentFilter(ConfigService.STATUS_CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(statusReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(statusReceiver, filter);
+        renderStatus();
+    }
+
+    @Override protected void onStop() {
+        unregisterReceiver(statusReceiver);
+        super.onStop();
+    }
+
+    private void renderStatus() {
+        switch (ConfigService.status()) {
+            case TEMPORARY:
+                serviceStatus.setText("Service: running temporarily. Reload FongMi now.");
+                break;
+            case ALWAYS_ON:
+                serviceStatus.setText("Service: running (always on)");
+                break;
+            case BIND_FAILED:
+                serviceStatus.setText("Service: could not listen on port " + ConfigService.PORT);
+                break;
+            default:
+                serviceStatus.setText("Service: stopped");
         }
+    }
+
+    private void loadDefaults(Button button, EditText primary, EditText secondary) {
+        String beforePrimary = primary.getText().toString();
+        String beforeSecondary = secondary.getText().toString();
+        button.setEnabled(false);
+        button.setText("Loading default URLs…");
+        new Thread(() -> {
+            String[] loaded;
+            try {
+                loaded = assets.read(GitHubAssets.Asset.DEFAULTS, Configs::defaults);
+            } catch (Exception error) {
+                loaded = null;
+            }
+            String[] urls = loaded;
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                button.setText("Load default URLs");
+                button.setEnabled(true);
+                if (urls == null) {
+                    Toast.makeText(this, "Could not load default URLs. Enter them manually.", Toast.LENGTH_LONG).show();
+                } else if (beforePrimary.contentEquals(primary.getText())
+                        && beforeSecondary.contentEquals(secondary.getText())) {
+                    primary.setText(urls[0]);
+                    secondary.setText(urls[1]);
+                }
+            });
+        }, "TvFeedDefaults").start();
     }
 
     private static void linkFocus(View above, View below) {

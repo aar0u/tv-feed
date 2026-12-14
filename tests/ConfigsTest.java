@@ -20,12 +20,13 @@ public final class ConfigsTest {
             }
         }
 
-        String[] defaults = Configs.defaults(new JSONObject()
-                .put("primary", " http://one.example/ ").put("secondary", "https://例子.example/"));
+        String[] defaults = Configs.defaults(("{\"primary\":\" http://one.example/ \","
+                + "\"secondary\":\"https://例子.example/\"}").getBytes(StandardCharsets.UTF_8));
         check(defaults[0].equals("http://one.example/") && defaults[1].equals("https://例子.example/"),
                 "defaults use editable URLs");
         try {
-            Configs.defaults(new JSONObject().put("primary", "http://one.example/").put("secondary", "file:///feed"));
+            Configs.defaults("{\"primary\":\"http://one.example/\",\"secondary\":\"file:///feed\"}"
+                    .getBytes(StandardCharsets.UTF_8));
             throw new AssertionError("Invalid default URL accepted");
         } catch (IllegalArgumentException expected) {
         }

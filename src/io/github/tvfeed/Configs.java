@@ -53,7 +53,8 @@ final class Configs {
         return SiteRules.merge(fetch(primary), fetch(secondary), local, include, exclude);
     }
 
-    static String[] defaults(JSONObject preset) throws JSONException {
+    static String[] defaults(byte[] bytes) throws JSONException {
+        JSONObject preset = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
         String primary = preset.getString("primary").trim();
         String secondary = preset.getString("secondary").trim();
         normalizeUrl(primary);
@@ -67,7 +68,7 @@ final class Configs {
         connection.setReadTimeout(4_000);
         connection.setRequestProperty("User-Agent", "okhttp/5.0.0-alpha.14");
         try (InputStream input = connection.getInputStream()) {
-            JSONObject config = decode(readText(input));
+            JSONObject config = decode(new String(readBytes(input), StandardCharsets.UTF_8));
             resolveRelativeUrls(config, connection.getURL());
             return config;
         } finally {
@@ -75,7 +76,7 @@ final class Configs {
         }
     }
 
-    static String readText(InputStream input) throws IOException {
+    static byte[] readBytes(InputStream input) throws IOException {
         ByteArrayOutputStream data = new ByteArrayOutputStream();
         byte[] buffer = new byte[4096];
         int count;
@@ -83,7 +84,7 @@ final class Configs {
             if (data.size() + count > LIMIT) throw new IOException("Subscription too large");
             data.write(buffer, 0, count);
         }
-        return new String(data.toByteArray(), StandardCharsets.UTF_8);
+        return data.toByteArray();
     }
 
     static JSONObject decode(String input) throws Exception {

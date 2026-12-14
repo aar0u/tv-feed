@@ -12,7 +12,6 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.AtomicFile;
 import android.util.Log;
-import android.widget.Toast;
 
 import org.json.JSONArray;
 
@@ -24,7 +23,6 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -36,8 +34,14 @@ public final class ConfigService extends Service {
     static final int PORT = 18788;
     static final String URL = "http://127.0.0.1:" + PORT + "/";
     static final String TEMPORARY = "io.github.tvfeed.TEMPORARY";
+    static final String STATUS_CHANGED = "io.github.tvfeed.STATUS_CHANGED";
+
+    enum Status { STOPPED, TEMPORARY, ALWAYS_ON, BIND_FAILED }
+
+    private static Status status = Status.STOPPED;
     private static final String TAG = "TvFeed";
     private static final String CHANNEL = "subscription";
+    private static final String JSON_TYPE = "application/json; charset=utf-8";
     private static final long FRESH = 5 * 60_000L;
     private static final long RETRY = 15_000L;
     private static final int MAX_CONFIG_BYTES = 4 * 1_048_576;
@@ -46,6 +50,7 @@ public final class ConfigService extends Service {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable expire = this::stopSelf;
+    private final GitHubAssets assets = new GitHubAssets(path -> getAssets().open(path));
     private boolean temporary;
     private ServerSocket server;
     private volatile Socket client;
@@ -72,23 +77,33 @@ public final class ConfigService extends Service {
                 .setContentText((temporary ? "Temporary: " : "Always on: ") + URL)
                 .setContentIntent(open)
                 .setOngoing(true).build());
-        if (temporary) main.postDelayed(expire, WAIT_FOR_PULL);
-        int restartMode = temporary ? START_NOT_STICKY : START_STICKY;
-        if (server != null) return restartMode;
-        try {
-            ServerSocket listener = new ServerSocket();
-            server = listener;
-            listener.setReuseAddress(true);
-            listener.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 4);
-            disk = new AtomicFile(new File(getFilesDir(), "subscription-v4.cache"));
-            new Thread(() -> serve(listener), TAG).start();
-        } catch (IOException error) {
-            Log.w(TAG, "Could not bind subscription port", error);
-            Toast.makeText(this, "Could not open port " + PORT, Toast.LENGTH_LONG).show();
-            stopSelf();
-            return START_NOT_STICKY;
+        if (server == null) {
+            try {
+                ServerSocket listener = new ServerSocket();
+                server = listener;
+                listener.setReuseAddress(true);
+                listener.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 4);
+                disk = new AtomicFile(new File(getFilesDir(), "subscription-v4.cache"));
+                new Thread(() -> serve(listener), TAG).start();
+            } catch (IOException error) {
+                Log.w(TAG, "Could not bind subscription port", error);
+                updateStatus(Status.BIND_FAILED);
+                stopSelf();
+                return START_NOT_STICKY;
+            }
         }
-        return restartMode;
+        if (temporary) main.postDelayed(expire, WAIT_FOR_PULL);
+        updateStatus(temporary ? Status.TEMPORARY : Status.ALWAYS_ON);
+        return temporary ? START_NOT_STICKY : START_STICKY;
+    }
+
+    static Status status() {
+        return status;
+    }
+
+    private void updateStatus(Status now) {
+        status = now;
+        sendBroadcast(new Intent(STATUS_CHANGED).setPackage(getPackageName()));
     }
 
     private void pulled() {
@@ -135,36 +150,19 @@ public final class ConfigService extends Service {
             respond(output, "405 Method Not Allowed", "{}".getBytes(StandardCharsets.UTF_8));
         } else {
             String path = request[1].split("\\?", 2)[0];
-            switch (path) {
-                case "/":
-                    refresh(listener);
-                    if (cached == null) {
-                        respond(output, "503 Service Unavailable", "{}".getBytes(StandardCharsets.UTF_8));
-                    } else {
-                        respond(output, "200 OK", cached);
-                        main.post(this::pulled);
-                    }
-                    break;
-                case "/js/9anime.js":
-                case "/js/hongguo.js":
-                case "/js/hongguo_gzip.js":
-                    serveScript(output, path.substring(1));
-                    main.post(this::pulled);
-                    break;
-                default:
-                    respond(output, "404 Not Found", "{}".getBytes(StandardCharsets.UTF_8));
+            GitHubAssets.Asset script = GitHubAssets.Asset.script(path);
+            if (path.equals("/")) {
+                refresh(listener);
+                if (cached == null) {
+                    respond(output, "503 Service Unavailable", "{}".getBytes(StandardCharsets.UTF_8));
+                } else {
+                    respondOk(output, JSON_TYPE, cached);
+                }
+            } else if (script != null) {
+                respondOk(output, "text/javascript; charset=utf-8", assets.read(script));
+            } else {
+                respond(output, "404 Not Found", "{}".getBytes(StandardCharsets.UTF_8));
             }
-        }
-    }
-
-    private void serveScript(OutputStream output, String asset) throws IOException {
-        try (InputStream input = getAssets().open(asset)) {
-            output.write(("HTTP/1.1 200 OK\r\nContent-Type: text/javascript; charset=utf-8\r\n"
-                    + "Connection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-            byte[] buffer = new byte[4096];
-            int count;
-            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
-            output.flush();
         }
     }
 
@@ -177,9 +175,9 @@ public final class ConfigService extends Service {
         }
         if (sources.isEmpty() || SystemClock.elapsedRealtime() < nextRefresh) return;
         long cooldown = RETRY;
-        try (InputStream input = getAssets().open("sites.json")) {
+        try {
             String[] settings = sources.split("\n", -1);
-            JSONArray local = new JSONArray(Configs.readText(input));
+            JSONArray local = assets.read(GitHubAssets.Asset.SITES, GitHubAssets::sites);
             String[] filters = SiteRules.filterSettings(settings);
             byte[] data = Configs.fetchMerged(settings[0], settings[1], local, filters[0], filters[1])
                     .toString().getBytes(StandardCharsets.UTF_8);
@@ -225,8 +223,17 @@ public final class ConfigService extends Service {
         }
     }
 
+    private void respondOk(OutputStream output, String type, byte[] data) throws IOException {
+        respond(output, "200 OK", type, data);
+        main.post(this::pulled);
+    }
+
     private static void respond(OutputStream output, String status, byte[] data) throws IOException {
-        String header = "HTTP/1.1 " + status + "\r\nContent-Type: application/json; charset=utf-8\r\n"
+        respond(output, status, JSON_TYPE, data);
+    }
+
+    private static void respond(OutputStream output, String status, String type, byte[] data) throws IOException {
+        String header = "HTTP/1.1 " + status + "\r\nContent-Type: " + type + "\r\n"
                 + "Cache-Control: no-store\r\nConnection: close\r\nContent-Length: " + data.length + "\r\n\r\n";
         output.write(header.getBytes(StandardCharsets.US_ASCII));
         output.write(data);
@@ -239,6 +246,7 @@ public final class ConfigService extends Service {
         if (server != null) try { server.close(); } catch (IOException ignored) {}
         Socket socket = client;
         if (socket != null) try { socket.close(); } catch (IOException ignored) {}
+        if (status != Status.BIND_FAILED) updateStatus(Status.STOPPED);
         super.onDestroy();
     }
 
