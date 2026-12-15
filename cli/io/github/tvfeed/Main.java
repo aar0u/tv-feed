@@ -45,12 +45,15 @@ public final class Main {
         Subscription feed = new Subscription(settings::read, assets, cache, System.err::println);
         Path runtime = config.resolveSibling("runtime.json");
         if (AtomicFiles.sameFile(runtime, config)) runtime = config.resolveSibling("history-runtime.json");
-        HistoryWeb history = new HistoryWeb(Main::asset, runtime, config);
+        HistoryWeb history = new HistoryWeb(Main::asset, runtime, config,
+                config.resolveSibling(config.getFileName() + ".dumps"));
         try (FeedServer server = new FeedServer(new InetSocketAddress(bind, port), feed, history, listen == null)) {
             Runtime.getRuntime().addShutdownHook(new Thread(() -> close(server), "TvFeedShutdown"));
             String address = bind.getHostAddress();
             String host = address.indexOf(':') >= 0 ? "[" + address + "]" : address;
-            System.out.println("TV Feed listening at http://" + host + ":" + server.port() + "/");
+            String base = "http://" + host + ":" + server.port() + "/";
+            System.out.println("TV Feed listening at " + base);
+            System.out.println("OKTV web: " + base + "history");
             if (bind.isAnyLocalAddress()) {
                 System.out.println("Use this machine's LAN IP instead of the wildcard address in FongMi.");
             }

@@ -30,13 +30,15 @@ final class Subtitles {
     private static final int INFLATED_LIMIT = 64 * 1024 * 1024;
     private final Path cache;
     private final Path subscriptionConfig;
+    private final Dumps dumps;
 
-    Subtitles(Path cache, Path subscriptionConfig) {
+    Subtitles(Path cache, Path subscriptionConfig, Dumps dumps) {
         this.cache = cache;
         this.subscriptionConfig = subscriptionConfig;
+        this.dumps = dumps;
     }
 
-    synchronized String send(URL device, String searchUrl, String proxyHost, String episode, int index, String format) throws IOException {
+    synchronized String send(URL device, URL feed, String searchUrl, String proxyHost, String episode, int index, String format) throws IOException {
         Matcher input = EPISODE.matcher(episode.trim());
         if (!input.matches()) throw new IOException("Invalid episode format.");
         if (!format.equals("srt") && !format.equals("ass")) throw new IOException("Subtitle format must be SRT or ASS.");
@@ -47,16 +49,16 @@ final class Subtitles {
         byte[] archive = cacheConflicts() ? null : cached(key);
         boolean downloaded = archive == null;
         if (downloaded) {
-            String html = new String(request(proxied(proxy, search), null, null, ENTRY_LIMIT), StandardCharsets.UTF_8);
-            archive = request(proxied(proxy, downloadLink(search, html, season, ep)), null, null, ARCHIVE_LIMIT);
+            String html = new String(request(proxied(proxy, search), ENTRY_LIMIT), StandardCharsets.UTF_8);
+            archive = request(proxied(proxy, downloadLink(search, html, season, ep)), ARCHIVE_LIMIT);
             if (archive.length < 4 || archive[0] != 'P' || archive[1] != 'K') throw new IOException("Downloaded subtitle is not a ZIP archive.");
         }
         Entry subtitle = select(archive, format, index);
         if (downloaded && !cacheConflicts()) AtomicFiles.replace(cache, key, archive);
         String file = encode(subtitle.name).replace("+", "%20");
-        URL upload = under(proxy, "/sub/" + file);
-        request(upload, subtitle.content, file, 0);
-        request(new URL(device, "/action?do=refresh&type=subtitle&path=" + encode(upload.toExternalForm())), null, null, 0);
+        String type = format.equals("srt") ? "application/x-subrip" : "text/x-ssa";
+        URL download = new URL(feed, dumps.put(subtitle.content, type) + "/" + file);
+        request(new URL(device, "/action?do=refresh&type=subtitle&path=" + encode(download.toExternalForm())), 0);
         return subtitle.name;
     }
 
@@ -139,32 +141,20 @@ final class Subtitles {
     }
 
     private static URL proxied(URL proxy, URL target) throws IOException {
-        return under(proxy, "/url?url=" + encode(target.toExternalForm()) + "&raw=1");
-    }
-
-    private static URL under(URL proxy, String path) throws IOException {
-        return new URL(proxy.toExternalForm().replaceFirst("/+$", "") + path);
+        return new URL(proxy.toExternalForm().replaceFirst("/+$", "") + "/url?url=" + encode(target.toExternalForm()) + "&raw=1");
     }
 
     private static String encode(String value) throws IOException {
         return URLEncoder.encode(value, "UTF-8");
     }
 
-    private static byte[] request(URL url, byte[] content, String filename, int limit) throws IOException {
+    private static byte[] request(URL url, int limit) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
         try {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(3000);
             connection.setReadTimeout(8000);
             connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/91.0.4472.124 Safari/537.36");
-            if (content != null) {
-                connection.setRequestMethod("POST");
-                connection.setDoOutput(true);
-                connection.setFixedLengthStreamingMode(content.length);
-                connection.setRequestProperty("Content-Type", "application/octet-stream");
-                connection.setRequestProperty("X-File-Name", filename);
-                try (OutputStream out = connection.getOutputStream()) { out.write(content); }
-            }
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) throw new IOException("Subtitle request failed (HTTP " + status + ").");
             if (limit == 0) return new byte[0];

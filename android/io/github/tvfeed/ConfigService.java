@@ -49,7 +49,8 @@ public final class ConfigService extends Service {
             Subscription subscription = new Subscription(settings::sources, new GitHubAssets(getAssets()::open),
                     new File(getFilesDir(), "subscription-v4.cache").toPath(), message -> Log.w(TAG, message));
             try {
-                HistoryWeb history = new HistoryWeb(getAssets()::open, new File(getFilesDir(), "runtime.json").toPath());
+                HistoryWeb history = new HistoryWeb(getAssets()::open, new File(getFilesDir(), "runtime.json").toPath(),
+                        null, new File(getCacheDir(), "dumps").toPath());
                 FeedServer listener = new FeedServer(address, subscription, history, true);
                 server = listener;
                 boundHost = host;

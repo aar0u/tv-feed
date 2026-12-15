@@ -37,7 +37,7 @@ java -jar tv-feed.jar
 
 云端只维护一份共享历史，不按订阅 URL 拆分。换设备或订阅 URL 时先 **Forward** 再 **Capture**。**Capture** 以本次导出中最旧一条记录的时间为界：云端独有的记录早于界线就保留，等于或晚于界线就视为已删除。空历史不会覆盖备份。不要用同一份备份同步彼此独立的片库。
 
-在 **Subtitle** 填季集号（如 `s06e04`）、索引和格式。下载、上传并刷新使用所选设备和原来的搜索、代理设置。
+在 **Proxy host** 填 [CatVodSpiderJS](https://github.com/aar0u/CatVodSpiderJS) 代理地址。选中播放设备，在 **Subtitle** 填季集号（如 `s06e04`）、索引和格式，再点 **Send subtitle**。推给另一台设备时，请用 TV Feed 的局域网地址打开 OKTV。TV Feed 重启后，如需再次加载字幕，请重新推送。
 
 历史页没有登录认证，HTTP 不加密。只在可信局域网使用；能访问该服务的人也能修改设置、备份或恢复。
 
@@ -45,7 +45,7 @@ java -jar tv-feed.jar
 
 用 JDK 17 或更新版本运行 `bash build-jar.sh` 构建 JAR。构建 APK 还需要 Android SDK（API 34+）、Build Tools 和 `ANDROID_HOME`，使用 `bash build.sh`；输出的 APK 需签名后安装。
 
-构建直接打包本仓库的 `assets/` 和 `defaults.json`，不再下载脚本或站点清单。站点资源在本仓库维护，浏览器代理仍由 [CatVodSpiderJS](https://github.com/aar0u/CatVodSpiderJS) 提供。
+构建直接打包本仓库维护的 `assets/` 和 `defaults.json`，不下载脚本或站点清单。
 
 移植参考：[OKTV 原版 Go 实现](archive/oktv-go/README.md)，不参与 APK 或 JAR 构建。
 

@@ -4,10 +4,12 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -76,7 +78,7 @@ public final class FeedServerTest {
         };
         Subscription subscription = new Subscription(() -> sources, new GitHubAssets(bundled), cache, message -> {});
         FeedServer server = new FeedServer(address, subscription,
-                new HistoryWeb(bundled, runtime, runtime.resolveSibling("config.json")), false);
+                new HistoryWeb(bundled, runtime, runtime.resolveSibling("config.json"), runtime.resolveSibling("dumps")), false);
         Thread worker = new Thread(() -> {
             try {
                 server.serve();
@@ -109,10 +111,10 @@ public final class FeedServerTest {
                 + "\r\nOrigin: " + origin + "\r\nContent-Type: application/json\r\nContent-Length: " + data.length + "\r\n\r\n";
         try (Socket socket = new Socket(FeedServer.LOOPBACK, server.port())) {
             socket.setSoTimeout(3_000);
-            socket.getOutputStream().write(utf8(headers));
-            socket.getOutputStream().write(data);
-            String response = new String(Configs.readBytes(socket.getInputStream()), StandardCharsets.UTF_8);
-            check(response.startsWith("HTTP/1.1 " + status + " "), "runtime save expected HTTP " + status);
+            socket.getOutputStream().write(utf8(headers + config));
+            BufferedReader response = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+            String line = response.readLine();
+            check(line != null && line.startsWith("HTTP/1.1 " + status + " "), "runtime save expected HTTP " + status);
         }
     }
 

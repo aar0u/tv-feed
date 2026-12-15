@@ -3,6 +3,7 @@ package io.github.tvfeed;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -235,11 +236,27 @@ final class FeedServer implements Closeable {
     }
 
     static void respond(OutputStream output, String status, String type, byte[] data) throws IOException {
-        String header = "HTTP/1.1 " + status + "\r\nContent-Type: " + type + "\r\n"
-                + "Cache-Control: no-store\r\nConnection: close\r\nContent-Length: " + data.length + "\r\n\r\n";
-        output.write(header.getBytes(StandardCharsets.US_ASCII));
+        writeHeaders(output, status, type, data.length);
         output.write(data);
         output.flush();
+    }
+
+    static void respond(OutputStream output, String status, String type, int length, InputStream data) throws IOException {
+        writeHeaders(output, status, type, length);
+        byte[] buffer = new byte[8192];
+        for (int remaining = length; remaining > 0;) {
+            int count = data.read(buffer, 0, Math.min(remaining, buffer.length));
+            if (count < 0) throw new EOFException();
+            output.write(buffer, 0, count);
+            remaining -= count;
+        }
+        output.flush();
+    }
+
+    private static void writeHeaders(OutputStream output, String status, String type, int length) throws IOException {
+        String header = "HTTP/1.1 " + status + "\r\nContent-Type: " + type + "\r\n"
+                + "Cache-Control: no-store\r\nConnection: close\r\nContent-Length: " + length + "\r\n\r\n";
+        output.write(header.getBytes(StandardCharsets.US_ASCII));
     }
 
     private void closeClient(Socket socket) {

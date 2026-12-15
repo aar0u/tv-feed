@@ -30,20 +30,18 @@ final class HistoryWeb implements FeedServer.Routes {
     private final GitHubAssets.Bundled assets;
     private final Path runtime;
     private final Path subscriptionConfig;
+    private final Dumps dumps;
     private final Subtitles subtitles;
     private final AtomicReference<HistorySync> active = new AtomicReference<>();
     private final Object cloudLock = new Object();
     private volatile UpstashHistory store;
 
-    HistoryWeb(GitHubAssets.Bundled assets, Path runtime) {
-        this(assets, runtime, null);
-    }
-
-    HistoryWeb(GitHubAssets.Bundled assets, Path runtime, Path subscriptionConfig) {
+    HistoryWeb(GitHubAssets.Bundled assets, Path runtime, Path subscriptionConfig, Path dumpDirectory) {
         this.assets = assets;
         this.runtime = runtime;
         this.subscriptionConfig = subscriptionConfig;
-        subtitles = new Subtitles(runtime.resolveSibling(".tvfeed-subtitles.cache"), subscriptionConfig);
+        dumps = new Dumps(dumpDirectory);
+        subtitles = new Subtitles(runtime.resolveSibling(".tvfeed-subtitles.cache"), subscriptionConfig, dumps);
         try {
             if (!runtimeConflicts() && Files.size(runtime) <= MAX_SETTINGS) {
                 store = UpstashHistory.fromJson(new JSONObject(new String(Files.readAllBytes(runtime), StandardCharsets.UTF_8)));
@@ -58,13 +56,14 @@ final class HistoryWeb implements FeedServer.Routes {
     }
 
     @Override public boolean background(String target) {
-        return target.startsWith("/api/");
+        return target.startsWith("/api/") || dumps.background(target);
     }
 
     @Override public boolean handle(Socket socket, BufferedInputStream input, String method, String target,
                                     Map<String, String> headers, long deadline) throws IOException {
         HistorySync sync = active.get();
         if (sync != null && sync.handle(socket, input, method, target, headers, deadline)) return true;
+        if (dumps.handle(socket, input, method, target, headers, deadline)) return true;
         if (method.equals("GET") && staticAsset(socket, target)) return true;
         if (!background(target)) return false;
         int query = target.indexOf('?');
@@ -306,14 +305,25 @@ final class HistoryWeb implements FeedServer.Routes {
             error(socket, "400 Bad Request", "Scan or add a device first.");
             return;
         }
+        InetAddress local = socket.getLocalAddress();
+        if (local.isLoopbackAddress() && !InetAddress.getByName(device.getHost()).isLoopbackAddress()) {
+            error(socket, "400 Bad Request", "Open OKTV at its LAN address to send subtitles to another device.");
+            return;
+        }
+        URL feed = new URL("http", local.getHostAddress(), socket.getLocalPort(), "/");
         JSONObject config = readConfig(cloud);
+        String proxy = config.optString("proxyHost", "").trim();
+        if (proxy.isEmpty()) {
+            error(socket, "400 Bad Request", "Set the proxy host in OKTV config.");
+            return;
+        }
         try {
             String format = body.optString("format", "ass");
-            String name = subtitles.send(device, config.getString("subSearchURL"), config.getString("proxyHost"),
+            String name = subtitles.send(device, feed, config.getString("subSearchURL"), proxy,
                     body.optString("ep", ""), Math.max(1, body.optInt("index", 1)), format.isEmpty() ? "ass" : format);
-            json(socket, new JSONObject().put("status", "ok").put("message", "Subtitle uploaded: " + name));
+            json(socket, new JSONObject().put("status", "ok").put("message", "Subtitle sent: " + name));
         } catch (IOException error) {
-            error(socket, "502 Bad Gateway", "Subtitle download, upload or device notification failed.");
+            error(socket, "502 Bad Gateway", "Subtitle download or device notification failed.");
         }
     }
 
