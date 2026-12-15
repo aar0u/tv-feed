@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-512.png">
+<title>OKTV</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{color-scheme:dark;--bg:#16171b;--surface:#1d1f25;--line:#34363e;--edge:#6c707c;--text:#e5e6eb;--muted:#a5a9b5;--accent:#bec9ed;--hover:#30333d;--radius:6px}
+body{font:1rem/1.4 system-ui,sans-serif;background:var(--bg);color:var(--text);max-width:480px;margin:auto;padding:max(12px,env(safe-area-inset-top)) 16px 24px}
+body>.section{padding:16px 0}
+body>.section~.section,.device-history{border-top:1px solid var(--line)}
+.section-title{font-size:.875rem;font-weight:600;margin-bottom:8px}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{opacity:.55;cursor:wait}
+:where(button,input,select):focus-visible,.device-action:focus-visible span{outline:1px solid var(--accent);outline-offset:-1px}
+.btn,input,select,.device-pick,.device-action{min-height:44px}
+input,select,.device-dialog{border:1px solid var(--edge);border-radius:var(--radius)}
+.btn{padding:0 10px;border:1px solid transparent;border-radius:var(--radius);background:#2b2e37;font-size:.8125rem;white-space:nowrap}
+.btn:hover:not(:disabled){background:#383c48}
+.row{display:flex;gap:8px}
+input,select{width:100%;padding:8px;background:transparent;margin-bottom:8px}
+#sub-fmt{appearance:none;padding-inline-end:26px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath fill='none' stroke='%23a5a9b5' d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 8px center}
+@media(forced-colors:active){#sub-fmt{appearance:auto;padding-inline-end:8px;background-image:none}}
+input::placeholder{color:var(--muted)}
+label{display:block;font-size:.8125rem;color:var(--muted);margin-bottom:4px}
+.subtitle-fields{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1.15fr);gap:8px}
+.device-heading{display:flex;align-items:center;justify-content:space-between}
+.device-heading .section-title{margin:0}
+.device-item{display:flex;align-items:center;border-radius:var(--radius)}
+.device-item:has(.device-pick:hover){background:var(--surface)}
+.device-item.selected{background:#252832;box-shadow:inset 2px 0 var(--accent)}
+.device-pick,.device-action{border:0;border-radius:var(--radius);background:transparent}
+.device-pick{flex:1;min-width:0;text-align:left;padding:6px 10px}
+.device-pick span{display:block;overflow-wrap:anywhere}
+.device-pick .name{font-weight:600}
+.device-pick .ip{font-size:.8rem;color:var(--muted)}
+.device-action,.device-action span{display:grid;place-items:center}
+.device-action{min-width:44px;color:var(--accent);font-size:.75rem}
+.device-action span{height:28px;padding:0 8px;border-radius:var(--radius)}
+.device-icon{flex:0 0 44px;color:var(--muted)}
+.device-icon span{width:28px;padding:0}
+.device-icon svg{width:18px;height:18px}
+.device-action:hover:not(:disabled) span{background:var(--hover);color:var(--text)}
+.device-action:focus-visible{outline:none}
+.device-note,.last-capture{color:var(--muted);font-size:.8125rem;margin-bottom:8px;overflow-wrap:anywhere}
+.device-note:empty,.device-error:empty{display:none}
+.device-dialog{margin:auto;background:var(--surface)}
+.device-dialog{width:min(360px,calc(100% - 24px));color:var(--text);padding:16px}
+.device-dialog::backdrop{background:#16171bcc}
+.device-dialog .row{justify-content:flex-end}
+.device-error{color:#ffadb2}
+.device-error{font-size:.85rem;margin:4px 0 10px}
+.device-history{padding-top:12px}
+.last-capture{font-variant-numeric:tabular-nums}
+.toast{position:fixed;inset:auto 16px max(env(safe-area-inset-bottom),16px);margin:auto;width:fit-content;max-width:min(320px,calc(100% - 64px));padding:10px 14px;border-inline-start:3px solid var(--accent);border-radius:3px;background:var(--surface);box-shadow:0 4px 16px #0006;font-size:.875rem;overflow-wrap:anywhere;pointer-events:none}
+.toast:empty{opacity:0}
+.toast.success{border-inline-start-color:#9ccab1}
+.toast.error{border-inline-start-color:#ffadb2}
+</style>
+</head>
+<body>
+<section class="section" aria-labelledby="devices-title">
+  <div class="device-heading">
+    <h2 id="devices-title" class="section-title">Devices</h2>
+    <button id="scan-devices" class="device-action" data-busy-group="devices" onclick="withBusy(this, discover, 'devices')"><span>Scan</span></button>
+  </div>
+  <p id="device-status" class="device-note" role="status">Loading devices…</p>
+  <div id="device-list"></div>
+  <button id="add-device" class="device-action" data-busy-group="devices" onclick="editDevice()"><span>+ Add device</span></button>
+  <section class="device-history" aria-labelledby="history-title">
+    <h3 id="history-title" class="section-title">History</h3>
+    <p id="last-capture" class="last-capture">Loading last capture…</p>
+    <div class="row">
+      <button class="btn" data-busy-group="history" onclick="withBusy(this, () => doHist('capture'), 'history')">Capture</button>
+      <button class="btn" data-busy-group="history" onclick="withBusy(this, () => doHist('forward'), 'history')">Forward</button>
+    </div>
+  </section>
+</section>
+
+<dialog id="device-dialog" class="device-dialog" aria-labelledby="device-dialog-title">
+  <form id="device-form">
+    <h2 id="device-dialog-title" class="section-title">Add device</h2>
+    <label for="device-name">Name</label>
+    <input id="device-name" type="text" required autofocus>
+    <label for="device-ip">Address</label>
+    <input id="device-ip" type="url" required placeholder="http://192.168.1.20:9978" autocomplete="off" spellcheck="false">
+    <p id="device-error" class="device-error" role="alert"></p>
+    <div class="row">
+      <button id="cancel-device" type="button" class="btn">Cancel</button>
+      <button id="save-device" type="submit" class="btn">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<section class="section" aria-labelledby="subtitle-title">
+  <h2 id="subtitle-title" class="section-title">Subtitle</h2>
+  <div class="subtitle-fields">
+    <div><label for="sub-ep">Episode</label><input id="sub-ep" type="text" placeholder="e.g. s06e04"></div>
+    <div><label for="sub-idx">Index</label><input id="sub-idx" type="text" inputmode="numeric" value="1"></div>
+    <div><label for="sub-fmt">Format</label><select id="sub-fmt"><option value="srt">SRT</option><option value="ass">ASS</option></select></div>
+  </div>
+  <button class="btn" data-busy-group="subtitle" onclick="withBusy(this, doSub, 'subtitle')">Download &amp; upload</button>
+</section>
+
+<section class="section" aria-labelledby="config-title">
+  <h2 id="config-title" class="section-title">Config</h2>
+  <label for="cfg-url">Subtitle search URL</label>
+  <input id="cfg-url" type="url">
+  <label for="cfg-host">Proxy host</label>
+  <input id="cfg-host" type="text">
+  <button class="btn" data-busy-group="config" onclick="withBusy(this, saveConfig, 'config')">Save config</button>
+  <div style="margin-top:16px">
+    <label for="runtime-json">runtime.json</label>
+    <textarea id="runtime-json" rows="5" autocomplete="off" spellcheck="false" style="width:100%;padding:8px;color:inherit;background:transparent;border:1px solid var(--edge);border-radius:var(--radius)" placeholder='{"upstashURL":"https://…","upstashToken":"…"}'></textarea>
+    <button class="btn" data-busy-group="config" onclick="withBusy(this, saveRuntime, 'config')">Save runtime.json</button>
+  </div>
+</section>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let selectedHost = null;
+let editingHost = null;
+let toastTimer = null;
+const busyGroups = {};
+
+// Tabler Icons (MIT): pencil and x, https://tabler.io/icons
+const deviceIcons = {
+  edit: '<path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/>',
+  remove: '<path d="M18 6l-12 12"/><path d="M6 6l12 12"/>'
+};
+
+function deviceIconButton(icon, label) {
+  const button = document.createElement('button');
+  button.className = 'device-action device-icon';
+  button.dataset.busyGroup = 'devices';
+  button.setAttribute('aria-label', label);
+  button.innerHTML = `<span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${deviceIcons[icon]}</svg></span>`;
+  return button;
+}
+
+function toast(msg, type = '') {
+  const t = $('toast');
+  if (toastTimer) clearTimeout(toastTimer);
+  t.textContent = msg;
+  t.className = type ? 'toast ' + type : 'toast';
+  toastTimer = setTimeout(() => { t.textContent = ''; }, 2000);
+}
+
+async function withBusy(button, fn, group = '') {
+  if (button.disabled || (group && busyGroups[group])) return;
+  const buttons = group ? document.querySelectorAll(`[data-busy-group="${group}"]`) : [button];
+  buttons.forEach(b => b.disabled = true);
+  if (group) busyGroups[group] = true;
+  try {
+    await fn();
+  } finally {
+    if (group) busyGroups[group] = false;
+    buttons.forEach(b => b.disabled = false);
+  }
+}
+
+function renderDevices(devices) {
+  const el = $('device-list');
+  el.textContent = '';
+  if (!devices.some(d => d.ip === selectedHost)) {
+    selectedHost = devices[0]?.ip ?? null;
+  }
+  $('device-status').textContent = devices.length ? '' : 'No devices saved. Scan or add a device.';
+  devices.forEach(d => {
+    const item = document.createElement('div');
+    item.className = 'device-item';
+    item.classList.toggle('selected', d.ip === selectedHost);
+
+    const pick = document.createElement('button');
+    pick.className = 'device-pick';
+    pick.setAttribute('aria-pressed', String(d.ip === selectedHost));
+    pick.onclick = () => pickDevice(pick, d.ip);
+
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = d.name || 'Unknown';
+
+    const ip = document.createElement('span');
+    ip.className = 'ip';
+    ip.textContent = d.ip || '';
+
+    const edit = deviceIconButton('edit', 'Edit ' + (d.name || d.ip));
+    edit.onclick = () => editDevice(d);
+
+    const remove = deviceIconButton('remove', 'Remove ' + (d.name || d.ip));
+    remove.onclick = async () => {
+      await withBusy(remove, () => removeDevice(d), 'devices');
+      if (!remove.isConnected) ($('device-list').querySelector('.device-item.selected .device-pick') || $('add-device')).focus();
+    };
+
+    pick.append(name, ip);
+    item.append(pick, edit, remove);
+    el.appendChild(item);
+  });
+}
+
+async function discover() {
+  const label = $('scan-devices').firstElementChild;
+  label.textContent = 'Scanning…';
+  try {
+    const data = await api('discover');
+    if (data && Array.isArray(data.devices)) {
+      renderDevices(data.devices);
+    } else {
+      toast(data?.error || 'Could not scan for devices.', 'error');
+    }
+  } finally {
+    label.textContent = 'Scan';
+  }
+}
+
+async function loadDevices() {
+  await withBusy($('add-device'), async () => {
+    const data = await api('devices');
+    if (data && Array.isArray(data.devices)) {
+      renderDevices(data.devices);
+    } else {
+      $('device-status').textContent = data?.error || 'Could not load devices.';
+    }
+  }, 'devices');
+}
+
+function editDevice(device) {
+  editingHost = device?.ip ?? null;
+  $('device-dialog-title').textContent = device ? 'Edit device' : 'Add device';
+  $('device-name').value = device?.name ?? '';
+  $('device-ip').value = device?.ip ?? '';
+  $('device-error').textContent = '';
+  $('device-dialog').showModal();
+}
+
+function devicePath(host) {
+  return 'devices?' + new URLSearchParams({ip: host});
+}
+
+async function saveDevice(event) {
+  event.preventDefault();
+  const save = $('save-device');
+  if (save.disabled) return;
+  const name = $('device-name').value.trim();
+  const ip = $('device-ip').value.trim().replace(/\/+$/, '');
+  $('device-error').textContent = '';
+  save.disabled = $('cancel-device').disabled = true;
+  try {
+    const data = await api(editingHost ? devicePath(editingHost) : 'devices', {
+      method: editingHost ? 'PUT' : 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name, ip})
+    });
+    if (!data || !Array.isArray(data.devices)) {
+      $('device-error').textContent = data?.error || 'Could not save the device.';
+      return;
+    }
+    if (selectedHost === editingHost) selectedHost = ip;
+    renderDevices(data.devices);
+    $('device-dialog').close();
+    ($('device-list').querySelector('.device-item.selected .device-pick') || $('add-device')).focus();
+  } finally {
+    save.disabled = $('cancel-device').disabled = false;
+  }
+}
+
+async function removeDevice(device) {
+  if (!confirm('Remove ' + (device.name || device.ip) + '?')) return;
+  const data = await api(devicePath(device.ip), {method: 'DELETE'});
+  if (!data || !Array.isArray(data.devices)) {
+    $('device-status').textContent = data?.error || 'Could not remove the device.';
+    return;
+  }
+  renderDevices(data.devices);
+}
+
+function pickDevice(button, host) {
+  document.querySelectorAll('.device-pick').forEach(pick => {
+    pick.setAttribute('aria-pressed', String(pick === button));
+    pick.parentElement.classList.toggle('selected', pick === button);
+  });
+  selectedHost = host;
+}
+
+async function doHist(mode) {
+  if (!selectedHost) { toast('Select a device first', 'error'); return; }
+  toast(mode === 'forward' ? 'Forwarding...' : 'Capturing...');
+  const data = await api('hist-direct', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({host: selectedHost, mode})
+  });
+  if (data && data.status === 'ok') {
+    toast(data.message || (mode === 'forward' ? 'Forward done' : 'Capture done'), 'success');
+    if (mode === 'capture' || mode === '') loadConfig();
+  } else {
+    toast(data && data.error ? data.error : 'Failed', 'error');
+  }
+}
+
+async function doSub() {
+  const ep = $('sub-ep').value.trim();
+  if (!ep) { toast('Enter episode number', 'error'); return; }
+  if (!selectedHost) { toast('Select a device first', 'error'); return; }
+  const idx = parseInt($('sub-idx').value) || 1;
+  const fmt = $('sub-fmt').value;
+  toast('Downloading subtitle...');
+  const data = await api('sub-direct', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({host: selectedHost, ep, index: idx, format: fmt})
+  });
+  if (data && data.status === 'ok') {
+    toast(data.message || 'Subtitle uploaded', 'success');
+    const cfgData = await api('config', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({lastEp: ep, lastIdx: idx, lastFmt: fmt})
+    });
+    if (!cfgData || cfgData.status !== 'saved') {
+      toast(cfgData && cfgData.error ? cfgData.error : 'Failed to save progress', 'error');
+    }
+  } else {
+    toast(data && data.error ? data.error : 'Failed', 'error');
+  }
+}
+
+async function saveConfig() {
+  const data = await api('config', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      subSearchURL: $('cfg-url').value.trim(),
+      proxyHost: $('cfg-host').value.trim()
+    })
+  });
+  if (data && data.status === 'saved') {
+    toast('Saved', 'success');
+  } else {
+    toast(data && data.error ? data.error : 'Failed to save', 'error');
+  }
+}
+
+async function saveRuntime() {
+  let json;
+  try { json = JSON.parse($('runtime-json').value); }
+  catch { toast('Invalid runtime.json', 'error'); return; }
+  const data = await api('runtime', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(json)
+  });
+  if (data?.status !== 'saved') { toast(data?.error || 'Could not save runtime.json', 'error'); return; }
+  $('runtime-json').value = '';
+  toast('runtime.json saved', 'success');
+  await Promise.all([loadConfig(), loadDevices()]);
+}
+
+async function loadConfig() {
+  const cfg = await api('config');
+  if (cfg) {
+    $('cfg-url').value = cfg.subSearchURL || '';
+    $('cfg-host').value = cfg.proxyHost || '';
+    if (cfg.lastEp) $('sub-ep').value = cfg.lastEp;
+    if (cfg.lastIdx) $('sub-idx').value = cfg.lastIdx;
+    if (cfg.lastFmt) $('sub-fmt').value = cfg.lastFmt;
+    updateLastCapture(cfg);
+  } else {
+    $('last-capture').textContent = 'Could not load last capture.';
+  }
+}
+
+function updateLastCapture(cfg) {
+  const el = $('last-capture');
+  if (!cfg?.lastCaptureTime || !cfg.lastCaptureDev) {
+    el.textContent = 'No capture yet.';
+    return;
+  }
+  el.textContent = `Last capture: ${cfg.lastCaptureTime} from ${cfg.lastCaptureDev}`;
+}
+
+async function api(path, opts = {}) {
+  try {
+    const r = await fetch('/api/' + path, opts);
+    const text = await r.text();
+    const data = text ? JSON.parse(text) : null;
+    if (!r.ok) {
+      return data || {status: 'error', error: 'HTTP ' + r.status};
+    }
+    return data;
+  } catch(e) {
+    toast('Request failed', 'error');
+    return null;
+  }
+}
+
+$('device-form').addEventListener('submit', saveDevice);
+$('cancel-device').onclick = () => $('device-dialog').close();
+$('device-dialog').addEventListener('cancel', event => {
+  if ($('save-device').disabled) event.preventDefault();
+});
+loadConfig();
+loadDevices();
+</script>
+</body>
+</html>

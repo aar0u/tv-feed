@@ -15,25 +15,28 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 final class GitHubAssets {
-    private static final String GITHUB = "https://raw.githubusercontent.com/aar0u/";
-    private static final String SPIDERS = GITHUB + "CatVodSpiderJS/main/";
+    private static final String GITHUB = "https://raw.githubusercontent.com/aar0u/tv-feed/main/";
     private static final int NETWORK_TIMEOUT_MS = 1_200;
     private static final int WAIT_MS = 2_000;
     private static final long RETRY_NANOS = TimeUnit.SECONDS.toNanos(30);
 
     enum Asset {
-        DEFAULTS("defaults.json", GITHUB + "tv-feed/main/defaults.json"),
-        SITES("sites.json", SPIDERS + "proxy/src/config/sites.json"),
-        NINE_ANIME("js/9anime.js", SPIDERS + "js/9anime.js"),
-        HONGGUO("js/hongguo.js", SPIDERS + "js/hongguo.js"),
-        HONGGUO_GZIP("js/hongguo_gzip.js", SPIDERS + "js/hongguo_gzip.js");
+        DEFAULTS("defaults.json", "defaults.json"),
+        SITES("sites.json"),
+        NINE_ANIME("js/9anime.js"),
+        HONGGUO("js/hongguo.js"),
+        HONGGUO_GZIP("js/hongguo_gzip.js");
 
         final String path;
         final String url;
 
-        Asset(String path, String url) {
+        Asset(String path) {
+            this(path, "assets/" + path);
+        }
+
+        Asset(String path, String source) {
             this.path = path;
-            this.url = url;
+            this.url = GITHUB + source;
         }
 
         static Asset script(String requestPath) {

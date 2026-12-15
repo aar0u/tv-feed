@@ -9,7 +9,8 @@ platform=${ANDROID_PLATFORM:-$(printf '%s\n' "$sdk"/platforms/android-* | sort -
 tools=${ANDROID_BUILD_TOOLS:-$(printf '%s\n' "$sdk"/build-tools/* | sort -V | tail -1)}
 out=$(mktemp -d "${TMPDIR:-/tmp}/tvfeed-build.XXXXXXXX")
 mkdir -p "$out/classes" "$out/dex"
-bash scripts/spider-assets.sh "$out/assets"
+cp -R assets "$out/assets"
+cp -- defaults.json "$out/assets/"
 
 "${JAVA_HOME:+$JAVA_HOME/bin/}javac" --release 8 -cp "$platform/android.jar" \
   -d "$out/classes" src/io/github/tvfeed/*.java android/io/github/tvfeed/*.java
