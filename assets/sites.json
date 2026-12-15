@@ -1,0 +1,25 @@
+[
+  {
+    "api": "./js/9anime.js",
+    "searchable": 1,
+    "filterable": 1,
+    "changeable": 0,
+    "key": "9anime",
+    "name": "🥇9anime🥇",
+    "timeout": 50,
+    "ext": {},
+    "type": 3
+  },
+  {
+    "api": "./js/hongguo.js",
+    "searchable": 1,
+    "quickSearch": 0,
+    "filterable": 1,
+    "changeable": 1,
+    "key": "hongguo",
+    "name": "紅果",
+    "timeout": 60,
+    "type": 3,
+    "ext": {}
+  }
+]

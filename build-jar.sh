@@ -14,9 +14,8 @@ else
 fi
 printf '%s  %s\n' 3ea61b2a06e31edf1c91134fe9106b0ebb16628be169f3db75bc7a2b06b45796 "$json" \
   | sha256sum --check --status
-bash scripts/spider-assets.sh "$out/assets"
 
 javac --release 8 -cp "$json" -d "$out/classes" src/io/github/tvfeed/*.java cli/io/github/tvfeed/*.java
 (cd "$out/classes" && jar xf "$json" org)
-jar cfe "$out/tv-feed.jar" io.github.tvfeed.Main -C "$out/classes" . -C "$out/assets" .
+jar cfe "$out/tv-feed.jar" io.github.tvfeed.Main -C "$out/classes" . -C assets . defaults.json
 printf '%s\n' "$out/tv-feed.jar"

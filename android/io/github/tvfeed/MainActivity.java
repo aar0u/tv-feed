@@ -93,7 +93,7 @@ public final class MainActivity extends Activity {
         serviceButton = button(actions, "Start service");
         Button copy = button(actions, "Copy URL");
         copy.setOnClickListener(view -> {
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("FongMi", ConfigService.URL));
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Subscription URL", ConfigService.url(ConfigService.host())));
             Toast.makeText(this, "URL copied", Toast.LENGTH_SHORT).show();
         });
         CheckBox boot = new CheckBox(this);
@@ -158,7 +158,7 @@ public final class MainActivity extends Activity {
         serviceButton.setText(status == ConfigService.Status.RUNNING ? "Stop service" : "Start service");
         switch (status) {
             case RUNNING:
-                serviceStatus.setText("Running on " + FeedServer.LOOPBACK + ":" + ConfigService.PORT);
+                serviceStatus.setText("Running on " + ConfigService.host() + ":" + ConfigService.PORT);
                 break;
             case BIND_FAILED:
                 serviceStatus.setText("Port " + ConfigService.PORT + " unavailable");

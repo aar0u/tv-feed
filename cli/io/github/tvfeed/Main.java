@@ -24,7 +24,7 @@ public final class Main {
             run(Paths.get(args.length == 1 ? args[0] : "config.json").toAbsolutePath());
         } catch (Exception error) {
             System.err.println("TV Feed could not start or listen (" + error.getClass().getSimpleName()
-                    + "). Check the config file, listen address and port.");
+                    + "). Check the config file, listen address and history settings.");
             System.exit(1);
         }
     }
@@ -38,7 +38,10 @@ public final class Main {
         FileSources settings = new FileSources(config, sources(json));
         Path cache = config.resolveSibling(config.getFileName() + ".cache");
         Subscription feed = new Subscription(settings::read, new GitHubAssets(Main::asset), cache, System.err::println);
-        try (FeedServer server = new FeedServer(new InetSocketAddress(bind, port), feed)) {
+        Path runtime = config.resolveSibling("runtime.json");
+        if (AtomicFiles.sameFile(runtime, config)) runtime = config.resolveSibling("history-runtime.json");
+        HistoryWeb history = new HistoryWeb(Main::asset, runtime, config);
+        try (FeedServer server = new FeedServer(new InetSocketAddress(bind, port), feed, history)) {
             Runtime.getRuntime().addShutdownHook(new Thread(() -> close(server), "TvFeedShutdown"));
             String address = bind.getHostAddress();
             String host = address.indexOf(':') >= 0 ? "[" + address + "]" : address;
