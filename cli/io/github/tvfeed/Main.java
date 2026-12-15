@@ -9,9 +9,12 @@ import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
 
 public final class Main {
     public static void main(String[] args) {
@@ -21,7 +24,8 @@ public final class Main {
             return;
         }
         try {
-            run(Paths.get(args.length == 1 ? args[0] : "config.json").toAbsolutePath());
+            boolean useDefaults = args.length == 0;
+            run(Paths.get(useDefaults ? "config.json" : args[0]).toAbsolutePath(), useDefaults);
         } catch (Exception error) {
             System.err.println("TV Feed could not start or listen (" + error.getClass().getSimpleName()
                     + "). Check the config file, listen address and history settings.");
@@ -29,19 +33,20 @@ public final class Main {
         }
     }
 
-    private static void run(Path config) throws IOException, JSONException {
-        JSONObject json = readConfig(config);
+    private static void run(Path config, boolean useDefaults) throws IOException, JSONException {
+        GitHubAssets assets = new GitHubAssets(Main::asset);
+        JSONObject json = initialConfig(config, useDefaults, assets);
         String listen = json.has("listen") ? json.getString("listen") : null;
         int port = json.has("port") ? Integer.parseInt(json.get("port").toString()) : FeedServer.DEFAULT_PORT;
         if (port < 1 || port > 65535) throw new IllegalArgumentException("Invalid port");
         InetAddress bind = LanAddress.bindAddress(listen);
         FileSources settings = new FileSources(config, sources(json));
         Path cache = config.resolveSibling(config.getFileName() + ".cache");
-        Subscription feed = new Subscription(settings::read, new GitHubAssets(Main::asset), cache, System.err::println);
+        Subscription feed = new Subscription(settings::read, assets, cache, System.err::println);
         Path runtime = config.resolveSibling("runtime.json");
         if (AtomicFiles.sameFile(runtime, config)) runtime = config.resolveSibling("history-runtime.json");
         HistoryWeb history = new HistoryWeb(Main::asset, runtime, config);
-        try (FeedServer server = new FeedServer(new InetSocketAddress(bind, port), feed, history)) {
+        try (FeedServer server = new FeedServer(new InetSocketAddress(bind, port), feed, history, listen == null)) {
             Runtime.getRuntime().addShutdownHook(new Thread(() -> close(server), "TvFeedShutdown"));
             String address = bind.getHostAddress();
             String host = address.indexOf(':') >= 0 ? "[" + address + "]" : address;
@@ -52,6 +57,23 @@ public final class Main {
             if (!bind.isLoopbackAddress()) System.out.println("Expose the server only to a trusted LAN.");
             server.serve();
         }
+    }
+
+    private static JSONObject initialConfig(Path path, boolean useDefaults, GitHubAssets assets) throws IOException, JSONException {
+        try {
+            return readConfig(path);
+        } catch (NoSuchFileException error) {
+            if (!useDefaults) throw error;
+        }
+        String[] defaults = assets.read(GitHubAssets.Asset.DEFAULTS, Configs::defaults);
+        JSONObject config = new JSONObject().put("primary", defaults[0]).put("secondary", defaults[1]);
+        try {
+            Files.write(path, (config.toString(2) + "\n").getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE_NEW);
+        } catch (FileAlreadyExistsException error) {
+            return readConfig(path);
+        }
+        System.out.println("Created " + path);
+        return config;
     }
 
     private static JSONObject readConfig(Path path) throws IOException, JSONException {

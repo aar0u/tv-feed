@@ -10,14 +10,22 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
-import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
+import java.nio.channels.ClosedSelectorException;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
@@ -33,7 +41,6 @@ final class FeedServer implements Closeable {
     private static final String JSON = "application/json; charset=utf-8";
     private static final byte[] EMPTY_JSON = {'{', '}'};
 
-    private final ServerSocket listener;
     interface Routes {
         boolean handle(Socket socket, BufferedInputStream input, String method, String target,
                        Map<String, String> headers, long deadline) throws IOException;
@@ -42,25 +49,40 @@ final class FeedServer implements Closeable {
 
     private final Subscription subscription;
     private final Routes routes;
+    private final Selector acceptor;
+    private final List<ServerSocketChannel> listeners = new ArrayList<>(2);
+    private final int port;
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
     private final ThreadPoolExecutor requests = new ThreadPoolExecutor(0, 4, 15, TimeUnit.SECONDS, new SynchronousQueue<>());
 
-    FeedServer(InetSocketAddress address, Subscription subscription) throws IOException {
-        this(address, subscription, null);
-    }
-
-    FeedServer(InetSocketAddress address, Subscription subscription, Routes routes) throws IOException {
+    FeedServer(InetSocketAddress address, Subscription subscription, Routes routes, boolean addLoopback) throws IOException {
         this.subscription = subscription;
-        this.routes = routes;
-        ServerSocket socket = new ServerSocket();
+        this.routes = Objects.requireNonNull(routes);
+        acceptor = Selector.open();
         try {
-            socket.setReuseAddress(true);
-            socket.bind(address, 4);
-        } catch (IOException error) {
-            socket.close();
+            port = bind(address);
+            InetAddress host = address.getAddress();
+            if (addLoopback && !host.isAnyLocalAddress() && !LOOPBACK.equals(host.getHostAddress())) {
+                bind(new InetSocketAddress(LOOPBACK, port));
+            }
+        } catch (IOException | RuntimeException error) {
+            try {
+                close();
+            } catch (IOException closing) {
+                error.addSuppressed(closing);
+            }
             throw error;
         }
-        listener = socket;
+    }
+
+    private int bind(InetSocketAddress address) throws IOException {
+        ServerSocketChannel listener = ServerSocketChannel.open();
+        listeners.add(listener);
+        listener.socket().setReuseAddress(true);
+        listener.bind(address, 4);
+        listener.configureBlocking(false);
+        listener.register(acceptor, SelectionKey.OP_ACCEPT);
+        return listener.socket().getLocalPort();
     }
 
     static InetAddress lanInterfaceAddress() {
@@ -85,29 +107,37 @@ final class FeedServer implements Closeable {
     }
 
     int port() {
-        return listener.getLocalPort();
+        return port;
     }
 
     void serve() throws IOException {
-        while (!listener.isClosed()) {
-            Socket accepted;
-            try {
-                accepted = listener.accept();
-            } catch (IOException error) {
-                if (listener.isClosed()) return;
-                throw error;
+        try {
+            while (acceptor.isOpen()) {
+                acceptor.select();
+                Iterator<SelectionKey> ready = acceptor.selectedKeys().iterator();
+                while (ready.hasNext() && acceptor.isOpen()) {
+                    SelectionKey key = ready.next();
+                    ready.remove();
+                    SocketChannel accepted = ((ServerSocketChannel) key.channel()).accept();
+                    if (accepted != null) serveClient(accepted.socket());
+                }
             }
-            clients.add(accepted);
-            boolean handedOff = false;
-            try {
-                if (listener.isClosed()) return;
-                accepted.setSoTimeout(REQUEST_TIMEOUT_MS);
-                handedOff = handle(accepted);
-            } catch (IOException ignored) {
-                // A disconnected client does not stop the listener.
-            } finally {
-                if (!handedOff) closeClient(accepted);
-            }
+        } catch (IOException | ClosedSelectorException error) {
+            if (acceptor.isOpen()) throw error;
+        }
+    }
+
+    private void serveClient(Socket client) {
+        clients.add(client);
+        boolean handedOff = false;
+        try {
+            if (!acceptor.isOpen()) return;
+            client.setSoTimeout(REQUEST_TIMEOUT_MS);
+            handedOff = handle(client);
+        } catch (IOException ignored) {
+            // A disconnected client does not stop the listener.
+        } finally {
+            if (!handedOff) closeClient(client);
         }
     }
 
@@ -116,7 +146,7 @@ final class FeedServer implements Closeable {
         ByteArrayOutputStream line = new ByteArrayOutputStream();
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(REQUEST_TIMEOUT_MS);
         String[] request = null;
-        Map<String, String> headers = routes == null ? null : new HashMap<>();
+        Map<String, String> headers = new HashMap<>();
         for (int size = 0; size < MAX_HEADERS && System.nanoTime() - deadline < 0; size++) {
             int b = input.read();
             if (b < 0) return false;
@@ -131,7 +161,7 @@ final class FeedServer implements Closeable {
                         && request[1].startsWith("/")
                         && (request[2].equals("HTTP/1.0") || request[2].equals("HTTP/1.1"))) {
                     String method = request[0], target = request[1];
-                    if (routes != null && routes.background(target)) {
+                    if (routes.background(target)) {
                         try {
                             requests.execute(() -> {
                                 try {
@@ -151,7 +181,7 @@ final class FeedServer implements Closeable {
                     return false;
                 }
                 break;
-            } else if (headers != null) {
+            } else {
                 int colon = text.indexOf(':');
                 if (colon < 1 || headers.put(text.substring(0, colon).toLowerCase(Locale.ROOT),
                         text.substring(colon + 1).trim()) != null) break;
@@ -164,7 +194,7 @@ final class FeedServer implements Closeable {
 
     private void dispatch(Socket socket, BufferedInputStream input, String method, String target,
                           Map<String, String> headers, long deadline) throws IOException {
-        if (routes == null || !routes.handle(socket, input, method, target, headers, deadline)) {
+        if (!routes.handle(socket, input, method, target, headers, deadline)) {
             route(socket.getOutputStream(), method, target);
         }
     }
@@ -177,7 +207,7 @@ final class FeedServer implements Closeable {
         int query = target.indexOf('?');
         String path = query < 0 ? target : target.substring(0, query);
         if (path.equals("/")) {
-            byte[] data = subscription.config(listener::isClosed);
+            byte[] data = subscription.config(() -> !acceptor.isOpen());
             if (data == null) respond(output, "503 Service Unavailable", JSON, EMPTY_JSON);
             else respond(output, "200 OK", JSON, data);
         } else {
@@ -219,10 +249,20 @@ final class FeedServer implements Closeable {
 
     @Override public void close() throws IOException {
         try {
-            listener.close();
+            acceptor.close();
         } finally {
             requests.shutdownNow();
             for (Socket socket : clients) closeClient(socket);
+            IOException failure = null;
+            for (ServerSocketChannel listener : listeners) {
+                try {
+                    listener.close();
+                } catch (IOException error) {
+                    if (failure == null) failure = error;
+                    else failure.addSuppressed(error);
+                }
+            }
+            if (failure != null) throw failure;
         }
     }
 }

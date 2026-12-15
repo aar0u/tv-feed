@@ -6,7 +6,7 @@
 
 1. 在 Android 8.0+ 设备上安装 TV Feed。
 2. 确认主、副订阅 URL 和筛选词，点 **Start service**。**Reset URLs to defaults** 只填回默认地址，不会自动保存；筛选栏留空则不过滤。
-3. 点 **Copy URL**，把地址填到播放器的「点播」。APK 优先监听电视的局域网 IPv4；没有私有 IPv4 时仅监听 `127.0.0.1`。只在可信局域网使用；电视 IP 变化后重启服务并更新播放器里的地址。
+3. 点 **Copy URL**，把地址填到播放器的「点播」。同一台电视也可用 `http://127.0.0.1:18788/`；其他设备用电视的局域网 IPv4。只在可信局域网使用，电视 IP 变化后重启服务。
 
 同一按钮启停服务；**Start on boot** 独立设置，默认关闭。默认 URL、站点清单和 JS 优先从本仓库的 GitHub 获取，失败时读 APK 内置副本。加载 JS 时，播放器需支持 QuickJS，TV Feed 也需保持运行。
 
@@ -14,22 +14,22 @@
 
 ## JAR
 
-从 Release 下载 JAR 和 `defaults.json`，分别保存为 `tv-feed.jar` 和 `config.json`。编辑 `primary` 和 `secondary` 后运行：
+从 Release 下载 `tv-feed.jar`，用 Java 8 或更新版本运行：
 
 ```sh
-java -jar tv-feed.jar config.json
+java -jar tv-feed.jar
 ```
 
-需要 Java 8 或更新版本；电脑、NAS 和装了 Java 的 Termux 都可运行。
+当前目录没有 `config.json` 时，首次启动优先用 GitHub 上的默认订阅，失败时用 JAR 内置副本，并生成 `config.json`。之后可以编辑 `primary` 和 `secondary`。也可以用 `java -jar tv-feed.jar /path/to/config.json` 指定已有文件。
 
-- 把终端打印的 URL 填到播放器。JAR 默认绑定局域网 IPv4，检测不到就用 `127.0.0.1`。可用 `listen` 和 `port` 指定地址和端口（默认 `18788`）。只在可信局域网使用。
+- 把终端打印的 URL 填到播放器。JAR 默认同时监听局域网 IPv4 和 `127.0.0.1`，检测不到局域网 IPv4 时只监听本机。显式设置 `listen` 时只绑定指定地址；`port` 默认 `18788`。只在可信局域网使用。
 - `include`、`exclude` 用逗号分隔，省略用默认词，留空不过滤。每次拉订阅时重读文件，无效时沿用上次设置。改监听地址或端口后需重启。
 
 订阅按需更新并缓存 5 分钟；上游失败时只用同一组地址和筛选规则的缓存，没有则返回 `503`。
 
 ## 历史备份
 
-在浏览器打开订阅地址加上 `/history`，进入 OKTV。
+在浏览器打开订阅地址加上 `/history`，进入 OKTV。管理局域网内其他设备时，请用服务的局域网地址打开网页。
 
 在网页底部粘贴原版 `runtime.json`（`upstashURL`、`upstashToken`）并保存，立即生效。JAR 也可直接读取与 `config.json` 同目录的 `runtime.json`。点 **Scan** 查找同网段设备，或手动添加。设备列表、设置和历史备份沿用 OKTV 的 Upstash 数据。
 

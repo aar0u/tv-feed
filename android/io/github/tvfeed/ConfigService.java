@@ -50,7 +50,7 @@ public final class ConfigService extends Service {
                     new File(getFilesDir(), "subscription-v4.cache").toPath(), message -> Log.w(TAG, message));
             try {
                 HistoryWeb history = new HistoryWeb(getAssets()::open, new File(getFilesDir(), "runtime.json").toPath());
-                FeedServer listener = new FeedServer(address, subscription, history);
+                FeedServer listener = new FeedServer(address, subscription, history, true);
                 server = listener;
                 boundHost = host;
                 new Thread(() -> serve(listener), TAG).start();
