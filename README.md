@@ -37,7 +37,7 @@ java -jar tv-feed.jar
 
 云端只维护一份共享历史，不按订阅 URL 拆分。换设备或订阅 URL 时先 **Forward** 再 **Capture**。**Capture** 以本次导出中最旧一条记录的时间为界：云端独有的记录早于界线就保留，等于或晚于界线就视为已删除。空历史不会覆盖备份。不要用同一份备份同步彼此独立的片库。
 
-在 **Proxy host** 填 [CatVodSpiderJS](https://github.com/aar0u/CatVodSpiderJS) 代理地址。选中播放设备，在 **Subtitle** 填季集号（如 `s06e04`）、索引和格式，再点 **Send subtitle**。推给另一台设备时，请用 TV Feed 的局域网地址打开 OKTV。TV Feed 重启后，如需再次加载字幕，请重新推送。
+在 **Browser Fetch address** 填 `browser-fetch` 服务地址，旧代理不兼容。选中播放设备，在 **Subtitle** 填季集号（如 `s06e04`）、索引和格式，再点 **Send subtitle**。推给另一台设备时，请用 TV Feed 的局域网地址打开 OKTV。TV Feed 重启后，如需再次加载字幕，请重新推送。
 
 历史页没有登录认证，HTTP 不加密。只在可信局域网使用；能访问该服务的人也能修改设置、备份或恢复。
 

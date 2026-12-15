@@ -1,5 +1,7 @@
 package io.github.tvfeed;
 
+import org.json.JSONObject;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -49,8 +51,8 @@ final class Subtitles {
         byte[] archive = cacheConflicts() ? null : cached(key);
         boolean downloaded = archive == null;
         if (downloaded) {
-            String html = new String(request(proxied(proxy, search), ENTRY_LIMIT), StandardCharsets.UTF_8);
-            archive = request(proxied(proxy, downloadLink(search, html, season, ep)), ARCHIVE_LIMIT);
+            String html = new String(fetch(proxy, "/render", search, ENTRY_LIMIT, "span[" + EPISODE_NUMBER + "]"), StandardCharsets.UTF_8);
+            archive = fetch(proxy, "/download", downloadLink(search, html, season, ep), ARCHIVE_LIMIT, null);
             if (archive.length < 4 || archive[0] != 'P' || archive[1] != 'K') throw new IOException("Downloaded subtitle is not a ZIP archive.");
         }
         Entry subtitle = select(archive, format, index);
@@ -58,7 +60,7 @@ final class Subtitles {
         String file = encode(subtitle.name).replace("+", "%20");
         String type = format.equals("srt") ? "application/x-subrip" : "text/x-ssa";
         URL download = new URL(feed, dumps.put(subtitle.content, type) + "/" + file);
-        request(new URL(device, "/action?do=refresh&type=subtitle&path=" + encode(download.toExternalForm())), 0);
+        request(new URL(device, "/action?do=refresh&type=subtitle&path=" + encode(download.toExternalForm())), null, 0);
         return subtitle.name;
     }
 
@@ -140,21 +142,31 @@ final class Subtitles {
         return url;
     }
 
-    private static URL proxied(URL proxy, URL target) throws IOException {
-        return new URL(proxy.toExternalForm().replaceFirst("/+$", "") + "/url?url=" + encode(target.toExternalForm()) + "&raw=1");
+    private static byte[] fetch(URL proxy, String path, URL target, int limit, String waitFor) throws IOException {
+        if (proxy.getQuery() != null) throw new IOException("Invalid Browser Fetch address.");
+        URL endpoint = new URL(proxy.toExternalForm().replaceFirst("/+$", "") + path);
+        JSONObject body = new JSONObject().put("url", target.toExternalForm());
+        if (waitFor != null) body.put("waitFor", waitFor);
+        return request(endpoint, body.toString().getBytes(StandardCharsets.UTF_8), limit);
     }
 
     private static String encode(String value) throws IOException {
         return URLEncoder.encode(value, "UTF-8");
     }
 
-    private static byte[] request(URL url, int limit) throws IOException {
+    private static byte[] request(URL url, byte[] body, int limit) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
         try {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(3000);
-            connection.setReadTimeout(8000);
-            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/91.0.4472.124 Safari/537.36");
+            connection.setReadTimeout(body == null ? 8000 : 25000);
+            if (body != null) {
+                connection.setRequestMethod("POST");
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json");
+                connection.setFixedLengthStreamingMode(body.length);
+                try (OutputStream out = connection.getOutputStream()) { out.write(body); }
+            }
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) throw new IOException("Subtitle request failed (HTTP " + status + ").");
             if (limit == 0) return new byte[0];

@@ -2,6 +2,7 @@ package io.github.tvfeed;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -34,18 +35,21 @@ public final class SubtitlesTest {
         byte[] archive = archive();
         AtomicInteger downloads = new AtomicInteger();
         AtomicReference<URL> notified = new AtomicReference<>();
-        server.createContext("/url", exchange -> {
-            String url = requestUrl(exchange);
-            if (url.equals(series)) {
-                String html = "<div id=\"season-1\"><span itemprop=\"episodeNumber\">04</span><a href=\"/download/wrong\">"
-                        + "<div id=\"season-2\"><span itemprop=\"episodeNumber\">3</span>"
-                        + "<span itemprop=\"episodeNumber\">004</span><a href=\"/download/season2?a=1&amp;b=2\">";
-                send(exchange, html.getBytes(StandardCharsets.UTF_8));
-            } else {
-                check(url.equals(base + "/download/season2?a=1&b=2"), "download keeps all query parameters");
-                downloads.incrementAndGet();
-                send(exchange, archive);
-            }
+        server.createContext("/render", exchange -> {
+            JSONObject body = requestBody(exchange);
+            check(body.getString("url").equals(series), "render keeps the original query string");
+            check(body.getString("waitFor").equals("span[itemprop=\"episodeNumber\"]"), "render waits for an episode marker");
+            String html = "<div id=\"season-1\"><span itemprop=\"episodeNumber\">04</span><a href=\"/download/wrong\">"
+                    + "<div id=\"season-2\"><span itemprop=\"episodeNumber\">3</span>"
+                    + "<span itemprop=\"episodeNumber\">004</span><a href=\"/download/season2?a=1&amp;b=2\">";
+            send(exchange, html.getBytes(StandardCharsets.UTF_8));
+        });
+        server.createContext("/download", exchange -> {
+            JSONObject body = requestBody(exchange);
+            check(body.getString("url").equals(base + "/download/season2?a=1&b=2"), "download keeps all query parameters");
+            check(!body.has("waitFor"), "download does not wait for an HTML selector");
+            downloads.incrementAndGet();
+            send(exchange, archive);
         });
         server.createContext("/action", exchange -> {
             String query = URLDecoder.decode(exchange.getRequestURI().getRawQuery(), "UTF-8");
@@ -106,11 +110,10 @@ public final class SubtitlesTest {
         System.out.println("OKTV subtitle search, cache, local dump and refresh checks passed");
     }
 
-    private static String requestUrl(HttpExchange exchange) throws IOException {
-        String query = exchange.getRequestURI().getRawQuery();
-        check(exchange.getRequestMethod().equals("GET") && query != null && query.startsWith("url=") && query.endsWith("&raw=1"),
-                "the proxy receives the target URL in raw mode");
-        return URLDecoder.decode(query.substring(4, query.length() - "&raw=1".length()), "UTF-8");
+    private static JSONObject requestBody(HttpExchange exchange) throws IOException {
+        check(exchange.getRequestMethod().equals("POST") && exchange.getRequestURI().getRawQuery() == null,
+                "Browser Fetch receives the target URL as POST JSON");
+        return new JSONObject(new String(Configs.readBytes(exchange.getRequestBody()), StandardCharsets.UTF_8));
     }
 
     private static String readDump(URL url, int status) throws IOException {

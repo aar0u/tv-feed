@@ -314,7 +314,7 @@ final class HistoryWeb implements FeedServer.Routes {
         JSONObject config = readConfig(cloud);
         String proxy = config.optString("proxyHost", "").trim();
         if (proxy.isEmpty()) {
-            error(socket, "400 Bad Request", "Set the proxy host in OKTV config.");
+            error(socket, "400 Bad Request", "Set the Browser Fetch address in OKTV config.");
             return;
         }
         try {
