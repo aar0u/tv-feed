@@ -48,6 +48,14 @@ final class Configs {
         }
     }
 
+    static String normalizeKeywords(String input) {
+        String value = input.replace('\r', ' ').replace('\n', ' ').trim();
+        if (value.length() > 512) {
+            throw new IllegalArgumentException("Use up to 512 characters, separated by commas");
+        }
+        return value;
+    }
+
     static JSONObject fetchMerged(String primary, String secondary, JSONArray local, String include, String exclude)
             throws Exception {
         return SiteRules.merge(fetch(primary), fetch(secondary), local, include, exclude);

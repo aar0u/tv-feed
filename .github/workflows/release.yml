@@ -68,6 +68,14 @@ jobs:
           apk=$(bash build.sh)
           printf 'unsigned=%s\n' "$apk" >> "$GITHUB_OUTPUT"
 
+      - name: Build standalone JAR
+        if: steps.version.outputs.tag != ''
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          jar_path=$(bash build-jar.sh)
+          cp -- "$jar_path" "$RUNNER_TEMP/tv-feed-$VERSION.jar"
+
       - name: Sign and verify APK
         if: steps.version.outputs.tag != ''
         env:
@@ -109,4 +117,5 @@ jobs:
           VERSION: ${{ steps.version.outputs.name }}
         run: |
           gh release create "$TAG" "$RUNNER_TEMP/tv-feed-$VERSION.apk" \
+            "$RUNNER_TEMP/tv-feed-$VERSION.jar" defaults.json \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --generate-notes

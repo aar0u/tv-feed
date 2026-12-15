@@ -7,9 +7,11 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.ColorStateList;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -21,6 +23,15 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 public final class MainActivity extends Activity {
+    private static final String RESET_URLS = "Reset URLs to defaults";
+    private static final int[][] BUTTON_STATES = {
+            {-android.R.attr.state_enabled}, {android.R.attr.state_pressed},
+            {android.R.attr.state_focused}, {android.R.attr.state_hovered}, {}
+    };
+    private static final ColorStateList BUTTON_FILL = new ColorStateList(BUTTON_STATES,
+            new int[]{0xff30323a, 0xff8dbbf5, 0xffb9dbff, 0xffb9dbff, 0xff3d414c});
+    private static final ColorStateList BUTTON_TEXT = new ColorStateList(BUTTON_STATES,
+            new int[]{0xffa9acb4, 0xff10223d, 0xff10223d, 0xff10223d, 0xffffffff});
     private final GitHubAssets assets = new GitHubAssets(path -> getAssets().open(path));
     private FeedSettings settings;
     private TextView serviceStatus;
@@ -36,79 +47,96 @@ public final class MainActivity extends Activity {
         switchingService = true;
         Intent intent = new Intent(this, ConfigService.class);
         if (!running) {
-            if (stopService(intent)) serviceStatus.setText("Service: stopping…");
+            if (stopService(intent)) serviceStatus.setText("Stopping…");
             else renderStatus();
             return;
         }
-        serviceStatus.setText("Service: starting…");
+        serviceStatus.setText("Starting…");
         try {
             startForegroundService(intent);
         } catch (IllegalStateException | SecurityException error) {
             switchingService = false;
-            serviceStatus.setText("Service: could not start");
+            serviceStatus.setText("Could not start");
         }
     }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         settings = new FeedSettings(this);
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
         int inset = Math.round(24 * getResources().getDisplayMetrics().density);
-        content.setPadding(inset, inset, inset, inset);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(content);
-        setContentView(scroll);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(inset, inset, inset, inset);
+        setContentView(root);
 
+        LinearLayout title = new LinearLayout(this);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        root.addView(title, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         TextView heading = new TextView(this);
         heading.setText("TV Feed");
         heading.setTextSize(26);
-        content.addView(heading);
+        title.addView(heading, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        serviceStatus = new TextView(this);
+        serviceStatus.setTextSize(18);
+        serviceStatus.setGravity(Gravity.END);
+        serviceStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        title.addView(serviceStatus, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2));
 
-        TextView info = new TextView(this);
-        info.setText("Use this as the FongMi VOD subscription on this device:\n" + ConfigService.URL);
-        info.setTextSize(18);
-        content.addView(info);
+        ScrollView scroll = new ScrollView(this);
+        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(0, inset / 2, 0, 0);
+        scroll.addView(content);
+
+        LinearLayout actions = buttonRow(content);
+        serviceButton = button(actions, "Start service");
+        Button copy = button(actions, "Copy URL");
+        copy.setOnClickListener(view -> {
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("FongMi", ConfigService.URL));
+            Toast.makeText(this, "URL copied", Toast.LENGTH_SHORT).show();
+        });
+        CheckBox boot = new CheckBox(this);
+        boot.setId(View.generateViewId());
+        boot.setText("Start on boot");
+        boot.setChecked(settings.startOnBoot());
+        boot.setOnCheckedChangeListener((view, checked) -> settings.setStartOnBoot(checked));
+        content.addView(boot);
 
         String[] saved = settings.sources().split("\n", -1);
         int uri = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
-        EditText primary = field(content, "Primary subscription URL", saved[0], uri);
-        EditText secondary = field(content, "Secondary subscription URL", get(saved, 1), uri);
+        EditText primary = field(content, "Primary subscription URL", "https://…", saved[0], uri);
+        EditText secondary = field(content, "Secondary subscription URL", "https://…", get(saved, 1), uri);
         String[] filters = SiteRules.filterSettings(saved);
-        EditText include = field(content, "Secondary: include keywords (optional)", filters[0], InputType.TYPE_CLASS_TEXT);
-        EditText exclude = field(content, "Both: exclude keywords (optional)", filters[1], InputType.TYPE_CLASS_TEXT);
-        Button save = button(content, "Save sources");
+        String keywords = "Optional, comma-separated";
+        EditText exclude = field(content, "Exclude keywords (both subscriptions)", keywords, filters[1], InputType.TYPE_CLASS_TEXT);
+        EditText include = field(content, "Include keywords (secondary only)", keywords, filters[0], InputType.TYPE_CLASS_TEXT);
+        LinearLayout changes = buttonRow(content);
+        Button save = button(changes, "Apply URLs and filters");
+        Button defaults = button(changes, RESET_URLS);
+        linkHorizontal(serviceButton, copy);
+        linkFocus(serviceButton, boot);
+        copy.setNextFocusDownId(boot.getId());
+        linkFocus(boot, primary);
         linkFocus(primary, secondary);
-        linkFocus(secondary, include);
-        linkFocus(include, exclude);
-        linkFocus(exclude, save);
+        linkFocus(secondary, exclude);
+        linkFocus(exclude, include);
+        linkFocus(include, save);
+        linkHorizontal(save, defaults);
+        defaults.setNextFocusUpId(include.getId());
         save.setOnClickListener(view -> {
             if (saveSources(primary, secondary, include, exclude)) {
-                Toast.makeText(this, "Sources saved", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "URLs and filters saved", Toast.LENGTH_SHORT).show();
             }
         });
-        Button defaults = button(content, "Load default URLs");
         defaults.setOnClickListener(view -> loadDefaults(defaults, primary, secondary));
         if (saved[0].isEmpty() && get(saved, 1).isEmpty()) loadDefaults(defaults, primary, secondary);
-        serviceStatus = new TextView(this);
-        serviceStatus.setTextSize(18);
-        serviceStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        content.addView(serviceStatus);
-        serviceButton = button(content, "Start service");
         serviceButton.setOnClickListener(view -> {
             if (switchingService) return;
             boolean running = ConfigService.status() == ConfigService.Status.RUNNING;
             if (running || saveSources(primary, secondary, include, exclude)) setServiceRunning(!running);
         });
-        CheckBox boot = new CheckBox(this);
-        boot.setText("Start on boot");
-        boot.setChecked(settings.startOnBoot());
-        boot.setOnCheckedChangeListener((view, checked) -> settings.setStartOnBoot(checked));
-        content.addView(boot);
-        button(content, "Copy subscription URL").setOnClickListener(view -> {
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("FongMi", ConfigService.URL));
-            Toast.makeText(this, "URL copied", Toast.LENGTH_SHORT).show();
-        });
+        serviceButton.requestFocus();
     }
 
     @Override protected void onStart() {
@@ -130,13 +158,13 @@ public final class MainActivity extends Activity {
         serviceButton.setText(status == ConfigService.Status.RUNNING ? "Stop service" : "Start service");
         switch (status) {
             case RUNNING:
-                serviceStatus.setText("Service: running. Reload FongMi now.");
+                serviceStatus.setText("Running on " + FeedServer.LOOPBACK + ":" + ConfigService.PORT);
                 break;
             case BIND_FAILED:
-                serviceStatus.setText("Service: could not listen on port " + ConfigService.PORT);
+                serviceStatus.setText("Port " + ConfigService.PORT + " unavailable");
                 break;
             default:
-                serviceStatus.setText("Service: stopped");
+                serviceStatus.setText("Stopped");
         }
     }
 
@@ -155,7 +183,7 @@ public final class MainActivity extends Activity {
             String[] urls = loaded;
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
-                button.setText("Load default URLs");
+                button.setText(RESET_URLS);
                 button.setEnabled(true);
                 if (urls == null) {
                     Toast.makeText(this, "Could not load default URLs. Enter them manually.", Toast.LENGTH_LONG).show();
@@ -173,6 +201,11 @@ public final class MainActivity extends Activity {
         below.setNextFocusUpId(above.getId());
     }
 
+    private static void linkHorizontal(View left, View right) {
+        left.setNextFocusRightId(right.getId());
+        right.setNextFocusLeftId(left.getId());
+    }
+
     private static String get(String[] values, int index) {
         return index < values.length ? values[index] : "";
     }
@@ -188,10 +221,12 @@ public final class MainActivity extends Activity {
     }
 
     private static String readKeywords(EditText field) {
-        String value = field.getText().toString().replace('\r', ' ').replace('\n', ' ').trim();
-        if (value.length() <= 512) return value;
-        field.setError("Use up to 512 characters, separated by commas");
-        return null;
+        try {
+            return Configs.normalizeKeywords(field.getText().toString());
+        } catch (IllegalArgumentException error) {
+            field.setError(error.getMessage());
+            return null;
+        }
     }
 
     private static String readUrl(EditText field) {
@@ -203,21 +238,35 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private EditText field(LinearLayout content, String label, String value, int inputType) {
+    private EditText field(LinearLayout content, String label, String hint, String value, int inputType) {
         EditText field = new EditText(this);
         field.setId(View.generateViewId());
         field.setSingleLine(true);
         field.setInputType(inputType);
-        field.setHint(label);
-        field.setContentDescription(label);
+        field.setHint(hint);
         field.setText(value);
+
+        TextView caption = new TextView(this);
+        caption.setText(label);
+        caption.setTextSize(16);
+        caption.setLabelFor(field.getId());
+        content.addView(caption);
         content.addView(field, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         return field;
+    }
+
+    private LinearLayout buttonRow(LinearLayout content) {
+        LinearLayout row = new LinearLayout(this);
+        content.addView(row, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        return row;
     }
 
     private Button button(LinearLayout content, String text) {
         Button button = new Button(this);
         button.setId(View.generateViewId());
+        button.setAllCaps(false);
+        button.setBackgroundTintList(BUTTON_FILL);
+        button.setTextColor(BUTTON_TEXT);
         button.setText(text);
         content.addView(button, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         return button;

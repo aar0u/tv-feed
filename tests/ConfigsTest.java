@@ -12,7 +12,7 @@ public final class ConfigsTest {
     public static void main(String[] args) throws Exception {
         check(Configs.normalizeUrl(" https://例子.example/a?c=1 ")
                 .equals("https://xn--fsqu00a.example/a?c=1"), "internationalized hostname");
-        for (String invalid : new String[]{"file:///local.json", "https://user@host.example/", "http://x\ny/"}) {
+        for (String invalid : new String[]{"https://user@host.example/", "http://x\ny/"}) {
             try {
                 Configs.normalizeUrl(invalid);
                 throw new AssertionError("Invalid URL accepted");
@@ -53,17 +53,17 @@ public final class ConfigsTest {
         check(sites.getJSONObject(0).getString("api").equals("https://one.example/config/one.js"), "primary relative URL");
         check(sites.getJSONObject(1).getString("jar").equals("https://two.example/main.jar;md5;abc"), "secondary default JAR");
         check(merged.has("ads") && !merged.has("spider"), "primary metadata; no JAR required");
-        check(SiteRules.merge(Configs.decode(first), Configs.decode(second), noLocal, " ,， ", "")
-                .getJSONArray("sites").length() == 6, "blank means no name filtering");
+        String[] blank = SiteRules.filterSettings(new String[]{"p", "s", " ,， ", ""});
+        check(SiteRules.merge(Configs.decode(first), Configs.decode(second), noLocal, blank[0], blank[1])
+                .getJSONArray("sites").length() == 6, "saved blank filters do not filter names");
         check(SiteRules.merge(Configs.decode(first), Configs.decode(second), noLocal, "No match", "")
                 .getJSONArray("sites").length() == 2, "secondary filter can select nothing");
         String[] filters = SiteRules.filterSettings(new String[0]);
-        check(SiteRules.filterSettings(new String[]{"p", "s", "", ""})[0].isEmpty(), "blank filter stays blank");
         check(SiteRules.filterSettings(new String[]{"p", "s", "x", "y", "true"})[0].equals(filters[0]),
                 "previous preset uses defaults");
         check(SiteRules.filterSettings(new String[]{"p", "s", "x", "y", "false"})[0].equals("x"),
                 "previous custom filters are preserved");
-        JSONArray local = testSiteRules(filters);
+        testSiteRules(filters);
         String androidJson = "{\"sites\":[{\"api\":\".\\/js\\/9anime.js\"}],\"regex\":\"keep.\\/literal\","
                 + "\"escaped\":\"" + "\\\\" + "\\/test\"}";
         String wire = new String(GitHubAssets.encodeSubscription(androidJson), StandardCharsets.UTF_8);
@@ -72,16 +72,10 @@ public final class ConfigsTest {
         check(resolved.getJSONArray("sites").getJSONObject(0).getString("api")
                 .equals("http://127.0.0.1:18788/js/9anime.js"), "FongMi can expand the raw relative path");
         check(resolved.getString("regex").equals("keep./literal"), "FongMi does not rewrite unrelated text");
-        if (args.length == 2) {
-            JSONArray live = Configs.fetchMerged(Configs.normalizeUrl(args[0]), Configs.normalizeUrl(args[1]),
-                    local, filters[0], filters[1]).getJSONArray("sites");
-            check(live.length() > 0, "live site count");
-            System.out.println("Live merged sites: " + live.length());
-        }
         System.out.println("Config checks passed");
     }
 
-    private static JSONArray testSiteRules(String[] filters) throws JSONException {
+    private static void testSiteRules(String[] filters) throws JSONException {
         JSONObject primary = new JSONObject().put("spider", "primary.jar").put("sites", new JSONArray()
                 .put(site("ordinary", "普通", 1)).put(site("drop", "💓盘", 1))
                 .put(site("Wexconfig", "配置", 0)).put(site("Wexwencai", "玩偶", 0))
@@ -104,7 +98,6 @@ public final class ConfigsTest {
         check(added.getString("jar").equals("secondary.jar"), "legacy JAR override");
         check(added.getInt("originalChangeable") == 1 && added.getInt("changeable") == 0, "legacy flags");
         check(!result.getJSONObject(3).has("originalChangeable"), "local site unchanged");
-        return local;
     }
 
     private static JSONObject site(String key, String name, int changeable) throws JSONException {

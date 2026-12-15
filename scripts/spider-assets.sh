@@ -24,3 +24,4 @@ a2c1228643546008cfce37f4cff86421f320c6b4aab0a3f0d5dd4e5fd27f43e5 js/hongguo.js j
 59b0559ed349dc55dbebd14eb071b998cb68ef037eeee31a5aaee8ee7e73afdf proxy/src/config/sites.json sites.json
 8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b LICENSE.md licenses/CatVodSpiderJS.md
 ASSETS
+cp -- "$(dirname -- "$0")/../defaults.json" "$assets/defaults.json"

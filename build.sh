@@ -10,10 +10,9 @@ tools=${ANDROID_BUILD_TOOLS:-$(printf '%s\n' "$sdk"/build-tools/* | sort -V | ta
 out=$(mktemp -d "${TMPDIR:-/tmp}/tvfeed-build.XXXXXXXX")
 mkdir -p "$out/classes" "$out/dex"
 bash scripts/spider-assets.sh "$out/assets"
-cp -- defaults.json "$out/assets/defaults.json"
 
 "${JAVA_HOME:+$JAVA_HOME/bin/}javac" --release 8 -cp "$platform/android.jar" \
-  -d "$out/classes" src/io/github/tvfeed/*.java
+  -d "$out/classes" src/io/github/tvfeed/*.java android/io/github/tvfeed/*.java
 "${JAVA_HOME:+$JAVA_HOME/bin/}jar" cf "$out/classes.jar" -C "$out/classes" .
 "$tools/d8" --min-api 26 --lib "$platform/android.jar" --output "$out/dex" "$out/classes.jar"
 "$tools/aapt2" link -I "$platform/android.jar" --manifest AndroidManifest.xml \

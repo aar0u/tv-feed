@@ -9,8 +9,8 @@ import java.util.Collections;
 import java.util.List;
 
 final class SiteRules {
-    private static final String DEFAULT_INCLUDE = "秒播,动漫,不卡";
-    private static final String DEFAULT_EXCLUDE = "💓,🎠,盘,玩偶,配置";
+    static final String DEFAULT_INCLUDE = "秒播,动漫,不卡";
+    static final String DEFAULT_EXCLUDE = "💓,🎠,盘,玩偶,配置";
 
     static String[] filterSettings(String[] saved) {
         // In 0.5.0 the optional fifth setting selected the original rules instead of the saved keywords.
