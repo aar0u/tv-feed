@@ -47,6 +47,8 @@ java -jar tv-feed.jar config.json
 
 构建直接打包本仓库的 `assets/` 和 `defaults.json`，不再下载脚本或站点清单。站点资源在本仓库维护，浏览器代理仍由 [CatVodSpiderJS](https://github.com/aar0u/CatVodSpiderJS) 提供。
 
+移植参考：[OKTV 原版 Go 实现](archive/oktv-go/README.md)，不参与 APK 或 JAR 构建。
+
 ## 发布
 
 在 GitHub 仓库的 Actions secrets 中新增 `SIGNING_KEY`，值是 JSON：
