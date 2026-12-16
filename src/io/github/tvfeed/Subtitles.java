@@ -1,5 +1,6 @@
 package io.github.tvfeed;
 
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
@@ -145,8 +146,13 @@ final class Subtitles {
     private static byte[] fetch(URL proxy, String path, URL target, int limit, String waitFor) throws IOException {
         if (proxy.getQuery() != null) throw new IOException("Invalid Browser Fetch address.");
         URL endpoint = new URL(proxy.toExternalForm().replaceFirst("/+$", "") + path);
-        JSONObject body = new JSONObject().put("url", target.toExternalForm());
-        if (waitFor != null) body.put("waitFor", waitFor);
+        JSONObject body = new JSONObject();
+        try {
+            body.put("url", target.toExternalForm());
+            if (waitFor != null) body.put("waitFor", waitFor);
+        } catch (JSONException error) {
+            throw new IOException("Could not encode the Browser Fetch request.", error);
+        }
         return request(endpoint, body.toString().getBytes(StandardCharsets.UTF_8), limit);
     }
 
@@ -159,7 +165,7 @@ final class Subtitles {
         try {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(3000);
-            connection.setReadTimeout(body == null ? 8000 : 25000);
+            connection.setReadTimeout(body == null ? 8_000 : 45_000);
             if (body != null) {
                 connection.setRequestMethod("POST");
                 connection.setDoOutput(true);

@@ -78,7 +78,7 @@ public final class FeedServerTest {
         };
         Subscription subscription = new Subscription(() -> sources, new GitHubAssets(bundled), cache, message -> {});
         FeedServer server = new FeedServer(address, subscription,
-                new HistoryWeb(bundled, runtime, runtime.resolveSibling("config.json"), runtime.resolveSibling("dumps")), false);
+                new HistoryWeb(bundled, runtime, runtime.resolveSibling("config.json"), runtime.resolveSibling("dumps")));
         Thread worker = new Thread(() -> {
             try {
                 server.serve();

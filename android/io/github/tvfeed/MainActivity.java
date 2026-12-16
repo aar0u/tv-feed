@@ -93,7 +93,7 @@ public final class MainActivity extends Activity {
         serviceButton = button(actions, "Start service");
         Button copy = button(actions, "Copy URL");
         copy.setOnClickListener(view -> {
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Subscription URL", ConfigService.url(ConfigService.host())));
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Subscription URL", ConfigService.url()));
             Toast.makeText(this, "URL copied", Toast.LENGTH_SHORT).show();
         });
         CheckBox boot = new CheckBox(this);

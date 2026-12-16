@@ -57,7 +57,7 @@ public final class HistorySyncTest {
                 return true;
             }
         };
-        try (FeedServer server = new FeedServer(loopback, null, routes, false)) {
+        try (FeedServer server = new FeedServer(loopback, null, routes)) {
             Thread listener = new Thread(() -> {
                 try { server.serve(); } catch (IOException error) { throw new AssertionError(error); }
             });

@@ -25,13 +25,13 @@ public final class ConfigService extends Service {
     enum Status { STOPPED, RUNNING, BIND_FAILED }
 
     private static Status status = Status.STOPPED;
-    private static String boundHost;
+    private static InetAddress boundAddress;
+    private final Handler main = new Handler(Looper.getMainLooper());
     private FeedServer server;
+    private boolean starting;
+    private boolean destroyed;
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
-        String host = host();
-        InetSocketAddress address = new InetSocketAddress(host, PORT);
-        FeedSettings settings = new FeedSettings(this);
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Subscription server",
                 NotificationManager.IMPORTANCE_LOW));
@@ -40,35 +40,48 @@ public final class ConfigService extends Service {
         Notification.Builder notification = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentTitle("TV Feed")
-                .setContentText(url(host))
+                .setContentText(server == null ? "Starting…" : url())
                 .setContentIntent(open)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setOngoing(true);
         startForeground(1, notification.build());
-        if (server == null) {
-            Subscription subscription = new Subscription(settings::sources, new GitHubAssets(getAssets()::open),
-                    new File(getFilesDir(), "subscription-v4.cache").toPath(), message -> Log.w(TAG, message));
-            try {
-                HistoryWeb history = new HistoryWeb(getAssets()::open, new File(getFilesDir(), "runtime.json").toPath(),
-                        null, new File(getCacheDir(), "dumps").toPath());
-                FeedServer listener = new FeedServer(address, subscription, history, true);
-                server = listener;
-                boundHost = host;
-                new Thread(() -> serve(listener), TAG).start();
-            } catch (IOException error) {
-                listenerFailed(error);
-                return START_NOT_STICKY;
-            }
+        if (server == null && !starting) {
+            starting = true;
+            new Thread(() -> {
+                InetAddress address = LanAddress.defaultAddress();
+                main.post(() -> {
+                    if (destroyed) return;
+                    starting = false;
+                    startListener(address);
+                    if (server != null) manager.notify(1, notification.setContentText(url()).build());
+                });
+            }, TAG + "Address").start();
         }
-        updateStatus(Status.RUNNING);
         return START_STICKY;
+    }
+
+    private void startListener(InetAddress address) {
+        FeedSettings settings = new FeedSettings(this);
+        Subscription subscription = new Subscription(settings::sources, new GitHubAssets(getAssets()::open),
+                new File(getFilesDir(), "subscription-v4.cache").toPath(), message -> Log.w(TAG, message));
+        try {
+            HistoryWeb history = new HistoryWeb(getAssets()::open, new File(getFilesDir(), "runtime.json").toPath(),
+                    null, new File(getCacheDir(), "dumps").toPath());
+            FeedServer listener = new FeedServer(new InetSocketAddress(address, PORT), subscription, history);
+            server = listener;
+            boundAddress = address;
+            new Thread(() -> serve(listener), TAG).start();
+            updateStatus(Status.RUNNING);
+        } catch (IOException error) {
+            listenerFailed(error);
+        }
     }
 
     private void serve(FeedServer listener) {
         try {
             listener.serve();
         } catch (IOException error) {
-            new Handler(Looper.getMainLooper()).post(() -> {
+            main.post(() -> {
                 if (server == listener) listenerFailed(error);
             });
         }
@@ -80,14 +93,16 @@ public final class ConfigService extends Service {
         stopSelf();
     }
 
-    static String host() {
-        if (boundHost != null) return boundHost;
-        InetAddress address = FeedServer.lanInterfaceAddress();
-        return address == null ? FeedServer.LOOPBACK : address.getHostAddress();
+    private static InetAddress address() {
+        return boundAddress == null ? LanAddress.LOOPBACK_ADDRESS : boundAddress;
     }
 
-    static String url(String host) {
-        return "http://" + host + ":" + PORT + "/";
+    static String host() {
+        return address().getHostAddress();
+    }
+
+    static String url() {
+        return FeedServer.url(address(), PORT);
     }
 
     static Status status() {
@@ -100,9 +115,10 @@ public final class ConfigService extends Service {
     }
 
     @Override public void onDestroy() {
+        destroyed = true;
         FeedServer listener = server;
         server = null;
-        boundHost = null;
+        boundAddress = null;
         if (listener != null) try { listener.close(); } catch (IOException ignored) {}
         if (status != Status.BIND_FAILED) updateStatus(Status.STOPPED);
         super.onDestroy();

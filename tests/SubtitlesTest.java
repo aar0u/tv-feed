@@ -60,7 +60,7 @@ public final class SubtitlesTest {
         });
         server.start();
         Dumps dumps = new Dumps(dumpDirectory);
-        try (FeedServer feed = new FeedServer(loopback, null, dumps, false)) {
+        try (FeedServer feed = new FeedServer(loopback, null, dumps)) {
             Thread listener = new Thread(() -> {
                 try { feed.serve(); } catch (IOException error) { throw new AssertionError(error); }
             });

@@ -7,12 +7,9 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.NetworkInterface;
 import java.net.Socket;
-import java.net.SocketException;
 import java.nio.channels.ClosedSelectorException;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
@@ -20,7 +17,6 @@ import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -56,15 +52,15 @@ final class FeedServer implements Closeable {
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
     private final ThreadPoolExecutor requests = new ThreadPoolExecutor(0, 4, 15, TimeUnit.SECONDS, new SynchronousQueue<>());
 
-    FeedServer(InetSocketAddress address, Subscription subscription, Routes routes, boolean addLoopback) throws IOException {
+    FeedServer(InetSocketAddress address, Subscription subscription, Routes routes) throws IOException {
         this.subscription = subscription;
         this.routes = Objects.requireNonNull(routes);
         acceptor = Selector.open();
         try {
             port = bind(address);
             InetAddress host = address.getAddress();
-            if (addLoopback && !host.isAnyLocalAddress() && !LOOPBACK.equals(host.getHostAddress())) {
-                bind(new InetSocketAddress(LOOPBACK, port));
+            if (!host.isAnyLocalAddress() && !LanAddress.LOOPBACK_ADDRESS.equals(host)) {
+                bind(new InetSocketAddress(LanAddress.LOOPBACK_ADDRESS, port));
             }
         } catch (IOException | RuntimeException error) {
             try {
@@ -86,25 +82,13 @@ final class FeedServer implements Closeable {
         return listener.socket().getLocalPort();
     }
 
-    static InetAddress lanInterfaceAddress() {
-        try {
-            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
-            while (interfaces != null && interfaces.hasMoreElements()) {
-                NetworkInterface device = interfaces.nextElement();
-                if (!device.isUp() || device.isLoopback() || device.isPointToPoint()) continue;
-                Enumeration<InetAddress> addresses = device.getInetAddresses();
-                while (addresses.hasMoreElements()) {
-                    InetAddress address = addresses.nextElement();
-                    if (isLan(address)) return address;
-                }
-            }
-        } catch (SocketException ignored) {
-        }
-        return null;
+    static String url(InetAddress address, int port) {
+        String host = address.getHostAddress();
+        return "http://" + (host.indexOf(':') >= 0 ? "[" + host + "]" : host) + ":" + port + "/";
     }
 
-    static boolean isLan(InetAddress address) {
-        return address instanceof Inet4Address && address.isSiteLocalAddress();
+    boolean hasLoopbackAlias() {
+        return listeners.size() > 1;
     }
 
     int port() {

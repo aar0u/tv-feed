@@ -39,7 +39,7 @@ public final class Main {
         String listen = json.has("listen") ? json.getString("listen") : null;
         int port = json.has("port") ? Integer.parseInt(json.get("port").toString()) : FeedServer.DEFAULT_PORT;
         if (port < 1 || port > 65535) throw new IllegalArgumentException("Invalid port");
-        InetAddress bind = LanAddress.bindAddress(listen);
+        InetAddress bind = LanAddress.resolve(listen);
         FileSources settings = new FileSources(config, sources(json));
         Path cache = config.resolveSibling(config.getFileName() + ".cache");
         Subscription feed = new Subscription(settings::read, assets, cache, System.err::println);
@@ -47,15 +47,15 @@ public final class Main {
         if (AtomicFiles.sameFile(runtime, config)) runtime = config.resolveSibling("history-runtime.json");
         HistoryWeb history = new HistoryWeb(Main::asset, runtime, config,
                 config.resolveSibling(config.getFileName() + ".dumps"));
-        try (FeedServer server = new FeedServer(new InetSocketAddress(bind, port), feed, history, listen == null)) {
+        try (FeedServer server = new FeedServer(new InetSocketAddress(bind, port), feed, history)) {
             Runtime.getRuntime().addShutdownHook(new Thread(() -> close(server), "TvFeedShutdown"));
-            String address = bind.getHostAddress();
-            String host = address.indexOf(':') >= 0 ? "[" + address + "]" : address;
-            String base = "http://" + host + ":" + server.port() + "/";
-            System.out.println("TV Feed listening at " + base);
-            System.out.println("OKTV web: " + base + "history");
+            String base = FeedServer.url(bind, server.port());
+            System.out.printf("Feed:     %s%nWeb:      %shistory%n", base, base);
+            if (server.hasLoopbackAlias()) {
+                System.out.println("Loopback: " + FeedServer.url(LanAddress.LOOPBACK_ADDRESS, server.port()));
+            }
             if (bind.isAnyLocalAddress()) {
-                System.out.println("Use this machine's LAN IP instead of the wildcard address in FongMi.");
+                System.out.println("Use this machine's LAN IP instead of the wildcard address.");
             }
             if (!bind.isLoopbackAddress()) System.out.println("Expose the server only to a trusted LAN.");
             server.serve();

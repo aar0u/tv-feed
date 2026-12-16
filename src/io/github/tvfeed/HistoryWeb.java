@@ -335,7 +335,7 @@ final class HistoryWeb implements FeedServer.Routes {
                     || url.getQuery() != null || !url.getPath().isEmpty() || url.getPort() == 0 || url.getPort() > 65535
                     || !(url.getProtocol().equals("http") || url.getProtocol().equals("https"))) return null;
             InetAddress address = InetAddress.getByName(ip);
-            return address instanceof Inet4Address && (address.isLoopbackAddress() || FeedServer.isLan(address)) ? url : null;
+            return address instanceof Inet4Address && (address.isLoopbackAddress() || LanAddress.isPrivateIpv4(address)) ? url : null;
         } catch (IOException error) {
             return null;
         }

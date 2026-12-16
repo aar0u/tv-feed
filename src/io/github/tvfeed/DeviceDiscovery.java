@@ -53,7 +53,7 @@ final class DeviceDiscovery {
         if (address == null) return hosts;
         if (address.isLoopbackAddress()) {
             hosts.add(FeedServer.LOOPBACK);
-        } else if (FeedServer.isLan(address)) {
+        } else if (LanAddress.isPrivateIpv4(address)) {
             String host = address.getHostAddress();
             String prefix = host.substring(0, host.lastIndexOf('.') + 1);
             for (int i = 1; i <= 254; i++) hosts.add(prefix + i);

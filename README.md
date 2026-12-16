@@ -22,7 +22,7 @@ java -jar tv-feed.jar
 
 当前目录没有 `config.json` 时，首次启动优先用 GitHub 上的默认订阅，失败时用 JAR 内置副本，并生成 `config.json`。之后可以编辑 `primary` 和 `secondary`。也可以用 `java -jar tv-feed.jar /path/to/config.json` 指定已有文件。
 
-- 把终端打印的 URL 填到播放器。JAR 默认同时监听局域网 IPv4 和 `127.0.0.1`，检测不到局域网 IPv4 时只监听本机。显式设置 `listen` 时只绑定指定地址；`port` 默认 `18788`。只在可信局域网使用。
+- 把终端打印的 `Feed` 地址填到播放器；`Web` 地址用浏览器打开。JAR 和 APK 都默认监听 `127.0.0.1` 和检测到的局域网 IPv4，优先选默认路由的私有 IPv4；没有局域网地址时只监听本机。JAR 的 `listen` 可替换自动检测的地址，仍保留回环；设为 `127.0.0.1` 则只监听本机。`port` 默认 `18788`。只在可信局域网使用。
 - `include`、`exclude` 用逗号分隔，省略用默认词，留空不过滤。每次拉订阅时重读文件，无效时沿用上次设置。改监听地址或端口后需重启。
 
 订阅按需更新并缓存 5 分钟；上游失败时只用同一组地址和筛选规则的缓存，没有则返回 `503`。
@@ -37,7 +37,7 @@ java -jar tv-feed.jar
 
 云端只维护一份共享历史，不按订阅 URL 拆分。换设备或订阅 URL 时先 **Forward** 再 **Capture**。**Capture** 以本次导出中最旧一条记录的时间为界：云端独有的记录早于界线就保留，等于或晚于界线就视为已删除。空历史不会覆盖备份。不要用同一份备份同步彼此独立的片库。
 
-在 **Browser Fetch address** 填 `browser-fetch` 服务地址，旧代理不兼容。选中播放设备，在 **Subtitle** 填季集号（如 `s06e04`）、索引和格式，再点 **Send subtitle**。推给另一台设备时，请用 TV Feed 的局域网地址打开 OKTV。TV Feed 重启后，如需再次加载字幕，请重新推送。
+在 **Browser Fetch address** 填 `browser-fetch` 服务地址，旧代理不兼容。选中播放设备，在 **Subtitle** 填季集号（如 `s06e04`）、索引和格式，再点 **Send subtitle**。推给另一台设备时，请用 TV Feed 的局域网地址打开 OKTV。冷缓存时先渲染搜索页，再下载 ZIP；每一步最多等待 Browser Fetch 45 秒。TV Feed 重启后如需再次加载字幕，请重新推送。
 
 历史页没有登录认证，HTTP 不加密。只在可信局域网使用；能访问该服务的人也能修改设置、备份或恢复。
 
