@@ -46,6 +46,10 @@ java -jar tv-feed.jar
 
 历史页没有登录认证，HTTP 不加密。只在可信局域网使用；能访问该服务的人也能修改设置、备份或恢复。
 
+## 日志
+
+JAR 默认在终端输出详细请求和业务日志；APK 用 `adb logcat -s TvFeed` 查看。字幕日志中，`device refresh accepted` 表示设备接受了通知，`Dump served` 表示文件已发出，不代表播放器已加载。分享日志前注意脱敏局域网地址和字幕文件名。
+
 ## 构建
 
 用 JDK 17 或更新版本运行 `bash build-jar.sh` 构建 JAR。构建 APK 还需要 Android SDK（API 34+）、Build Tools 和 `ANDROID_HOME`，使用 `bash build.sh`；输出的 APK 需签名后安装。
@@ -62,4 +66,4 @@ java -jar tv-feed.jar
 {"keystore":"PKCS#12 密钥库的 Base64","password":"密钥库密码"}
 ```
 
-密钥库应只有一个签名密钥，且密钥与密钥库使用同一密码。把 `AndroidManifest.xml` 的 `versionCode` 和 `versionName` 递增后推送到默认分支。Actions 会构建 APK 和 JAR，签名并验签 APK，按 `versionName` 创建 `vX.Y.Z` tag 和 GitHub Release，附上两个包及 `defaults.json`。已有同名 tag 时跳过。
+密钥库应只有一个签名密钥，且密钥与密钥库使用同一密码。推送到默认分支后，Actions 按现有 tag 自动递增补丁版本和 APK 的 `versionCode`，构建两个包并发布 GitHub Release。已打过版本 tag 的提交不会重复发布。日常不用改 `AndroidManifest.xml`；切换主版本或次版本时，再设置起始版本和高于上一版 APK 的 `versionCode`。

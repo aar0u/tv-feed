@@ -96,6 +96,8 @@ final class HistorySync implements FeedServer.Routes {
         String failure = "could not read backup";
         try {
             Backup old = store.load(!restore);
+            int previous = old.targets == null ? 0 : old.targets.length();
+            FeedLog.info("History backup loaded records=" + previous);
             if (restore && (old.targets == null || rows(old.targets).isEmpty())) {
                 failure = "No history backup.";
                 throw new IOException();
@@ -114,12 +116,15 @@ final class HistorySync implements FeedServer.Routes {
                     throw error;
                 }
                 failure = "The target device could not export history for the existing backup's config URL.";
+                FeedLog.info("History capture retry using backup configuration");
                 current = capture(port, old.config);
             }
+            FeedLog.info("History target exported records=" + current.targets.length());
             if (restore) {
                 failure = "The target device did not accept the history.";
                 String body = "config=" + encode(current.config.toString()) + "&targets=" + encode(old.targets.toString());
                 if (!post(action(0), FORM, body, null).trim().equals("OK")) throw new IOException();
+                FeedLog.info("History forward accepted records=" + previous);
             } else {
                 failure = "could not save history backup";
                 List<JSONObject> recent = rows(current.targets);
@@ -127,7 +132,9 @@ final class HistorySync implements FeedServer.Routes {
                     failure = "The target device's history is empty; backup unchanged.";
                     throw new IOException();
                 }
-                store.save(old.targets == null ? current : new Backup(current.config, merge(rows(old.targets), recent)));
+                Backup updated = old.targets == null ? current : new Backup(current.config, merge(rows(old.targets), recent));
+                store.save(updated);
+                FeedLog.info("History backup saved records=" + updated.targets.length());
             }
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();

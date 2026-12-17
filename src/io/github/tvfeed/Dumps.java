@@ -76,7 +76,8 @@ final class Dumps implements FeedServer.Routes {
             return true;
         }
         int end = target.indexOf('/', PREFIX.length());
-        Entry entry = end < 0 ? null : acquire(target.substring(PREFIX.length(), end));
+        String id = end < 0 ? "" : target.substring(PREFIX.length(), end);
+        Entry entry = end < 0 ? null : acquire(id);
         if (entry == null) {
             notFound(socket);
             return true;
@@ -91,6 +92,8 @@ final class Dumps implements FeedServer.Routes {
             }
             try (InputStream file = data) {
                 FeedServer.respond(socket.getOutputStream(), "200 OK", entry.type, entry.length, file);
+                FeedLog.info("Dump served " + PREFIX + id + " peer=" + socket.getInetAddress().getHostAddress()
+                        + " status=200 bytes=" + entry.length);
             }
         } finally {
             release(entry);
@@ -99,6 +102,7 @@ final class Dumps implements FeedServer.Routes {
     }
 
     private static void notFound(Socket socket) throws IOException {
+        FeedLog.warn("Dump not found peer=" + socket.getInetAddress().getHostAddress() + " status=404");
         FeedServer.respond(socket.getOutputStream(), "404 Not Found", "text/plain", NOT_FOUND);
     }
 

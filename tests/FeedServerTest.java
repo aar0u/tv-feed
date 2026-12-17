@@ -76,7 +76,7 @@ public final class FeedServerTest {
             if (path.equals("js/9anime.js")) return new ByteArrayInputStream(utf8("export default 123;"));
             throw new FileNotFoundException(path);
         };
-        Subscription subscription = new Subscription(() -> sources, new GitHubAssets(bundled), cache, message -> {});
+        Subscription subscription = new Subscription(() -> sources, new GitHubAssets(bundled), cache);
         FeedServer server = new FeedServer(address, subscription,
                 new HistoryWeb(bundled, runtime, runtime.resolveSibling("config.json"), runtime.resolveSibling("dumps")));
         Thread worker = new Thread(() -> {

@@ -16,7 +16,7 @@ cp -- defaults.json "$out/assets/"
   -d "$out/classes" src/io/github/tvfeed/*.java android/io/github/tvfeed/*.java
 "${JAVA_HOME:+$JAVA_HOME/bin/}jar" cf "$out/classes.jar" -C "$out/classes" .
 "$tools/d8" --min-api 26 --lib "$platform/android.jar" --output "$out/dex" "$out/classes.jar"
-"$tools/aapt2" link -I "$platform/android.jar" --manifest AndroidManifest.xml \
+"$tools/aapt2" link -I "$platform/android.jar" --manifest "${ANDROID_MANIFEST:-AndroidManifest.xml}" \
   -A "$out/assets" -o "$out/unaligned.apk"
 "${JAVA_HOME:+$JAVA_HOME/bin/}jar" uf "$out/unaligned.apk" -C "$out/dex" classes.dex
 "$tools/zipalign" -f 4 "$out/unaligned.apk" "$out/tvfeed-unsigned.apk"
