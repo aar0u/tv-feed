@@ -75,8 +75,9 @@ final class HistoryWeb implements FeedServer.Routes {
             error(socket, "403 Forbidden", "Open the OKTV page at the service's IP address.");
             return true;
         }
+        boolean localSubtitle = path.equals("/api/sub-local") && method.equals("POST");
         JSONObject body = null;
-        if (method.equals("POST") || method.equals("PUT")) {
+        if (!localSubtitle && (method.equals("POST") || method.equals("PUT"))) {
             try {
                 if (!JSON.equals(headers.get("content-type"))) throw new IOException();
                 body = new JSONObject(FeedServer.readBody(socket, input, headers, deadline, MAX_SETTINGS));
@@ -98,7 +99,8 @@ final class HistoryWeb implements FeedServer.Routes {
                 updateConfig(cloud, body, "subSearchURL", "proxyHost", "lastEp", "lastIdx", "lastFmt");
                 json(socket, new JSONObject().put("status", "saved"));
             } else if (path.equals("/api/hist-direct") && method.equals("POST")) history(socket, cloud, body);
-            else if (path.equals("/api/sub-direct") && method.equals("POST")) subtitle(socket, cloud, body);
+            else if (localSubtitle) sendLocalSubtitle(socket, cloud, input, headers, deadline);
+            else if (path.equals("/api/sub-direct") && method.equals("POST")) findSubtitle(socket, cloud, body);
             else error(socket, "404 Not Found", "Unknown API route.");
         } catch (IllegalArgumentException | JSONException error) {
             error(socket, "400 Bad Request", "Invalid request data.");
@@ -298,19 +300,10 @@ final class HistoryWeb implements FeedServer.Routes {
         }
     }
 
-    private void subtitle(Socket socket, UpstashHistory cloud, JSONObject body) throws IOException, JSONException {
-        String host = body.optString("host", "");
-        URL device = deviceUrl(host);
-        if (device == null || !readDevices(cloud).containsKey(host)) {
-            error(socket, "400 Bad Request", "Scan or add a device first.");
-            return;
-        }
-        InetAddress local = socket.getLocalAddress();
-        if (local.isLoopbackAddress() && !InetAddress.getByName(device.getHost()).isLoopbackAddress()) {
-            error(socket, "400 Bad Request", "Open OKTV at its LAN address to send subtitles to another device.");
-            return;
-        }
-        URL feed = new URL("http", local.getHostAddress(), socket.getLocalPort(), "/");
+    private void findSubtitle(Socket socket, UpstashHistory cloud, JSONObject body) throws IOException, JSONException {
+        URL device = subtitleDevice(socket, cloud, body.optString("host", ""));
+        if (device == null) return;
+        URL feed = subtitleOrigin(socket);
         JSONObject config = readConfig(cloud);
         String proxy = config.optString("proxyHost", "").trim();
         if (proxy.isEmpty()) {
@@ -325,6 +318,54 @@ final class HistoryWeb implements FeedServer.Routes {
         } catch (IOException error) {
             error(socket, "502 Bad Gateway", "Subtitle download or device notification failed.");
         }
+    }
+
+    private void sendLocalSubtitle(Socket socket, UpstashHistory cloud, InputStream input, Map<String, String> headers,
+                                   long deadline) throws IOException, JSONException {
+        String host = URLDecoder.decode(headers.getOrDefault("x-device", ""), "UTF-8");
+        URL device = subtitleDevice(socket, cloud, host);
+        if (device == null) return;
+        URL feed = subtitleOrigin(socket);
+        String filename = URLDecoder.decode(headers.getOrDefault("x-filename", ""), "UTF-8");
+        if (!"application/octet-stream".equals(headers.get("content-type"))) {
+            error(socket, "415 Unsupported Media Type", "Expected a local subtitle file.");
+            return;
+        }
+        if (filename.length() > 255 || filename.indexOf('/') >= 0 || filename.indexOf('\\') >= 0
+                || filename.matches("(?s).*\\p{Cntrl}.*") || Subtitles.contentType(filename) == null) {
+            error(socket, "400 Bad Request", "Choose an SRT or ASS subtitle file.");
+            return;
+        }
+        byte[] contents;
+        try {
+            contents = FeedServer.readBodyBytes(socket, input, headers, deadline, Subtitles.ENTRY_LIMIT);
+        } catch (IOException | IllegalArgumentException error) {
+            error(socket, "400 Bad Request", "Expected a non-empty subtitle file up to 4 MiB.");
+            return;
+        }
+        try {
+            subtitles.push(device, feed, filename, contents);
+            json(socket, new JSONObject().put("status", "ok").put("message", "Subtitle sent: " + filename));
+        } catch (IOException error) {
+            error(socket, "502 Bad Gateway", "Could not store or send the subtitle.");
+        }
+    }
+
+    private static URL subtitleDevice(Socket socket, UpstashHistory cloud, String host) throws IOException, JSONException {
+        URL device = deviceUrl(host);
+        if (device == null || !readDevices(cloud).containsKey(host)) {
+            error(socket, "400 Bad Request", "Scan or add a device first.");
+            return null;
+        }
+        if (socket.getLocalAddress().isLoopbackAddress() && !InetAddress.getByName(device.getHost()).isLoopbackAddress()) {
+            error(socket, "400 Bad Request", "Open OKTV at its LAN address to send subtitles to another device.");
+            return null;
+        }
+        return device;
+    }
+
+    private static URL subtitleOrigin(Socket socket) throws IOException {
+        return new URL("http", socket.getLocalAddress().getHostAddress(), socket.getLocalPort(), "/");
     }
 
     private static URL deviceUrl(String host) {

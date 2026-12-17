@@ -104,7 +104,11 @@ label{display:block;font-size:.8125rem;color:var(--muted);margin-bottom:4px}
     <div><label for="sub-idx">Index</label><input id="sub-idx" type="text" inputmode="numeric" value="1"></div>
     <div><label for="sub-fmt">Format</label><select id="sub-fmt"><option value="srt">SRT</option><option value="ass">ASS</option></select></div>
   </div>
-  <button class="btn" data-busy-group="subtitle" onclick="withBusy(this, doSub, 'subtitle')">Send subtitle</button>
+  <div class="row">
+    <button class="btn" data-busy-group="subtitle" onclick="withBusy(this, doSub, 'subtitle')">Find and send</button>
+    <button id="send-local-subtitle" class="btn" data-busy-group="subtitle" onclick="selectLocalSubtitle()">Send local subtitle</button>
+  </div>
+  <input id="local-subtitle-file" type="file" accept=".srt,.ass" hidden>
 </section>
 
 <section class="section" aria-labelledby="config-title">
@@ -333,6 +337,32 @@ async function doSub() {
   }
 }
 
+function selectLocalSubtitle() {
+  if (!selectedHost) { toast('Select a device first', 'error'); return; }
+  $('local-subtitle-file').click();
+}
+
+async function sendLocalSubtitle(event) {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  if (!selectedHost) { toast('Select a device first', 'error'); return; }
+  await withBusy($('send-local-subtitle'), async () => {
+    toast('Sending subtitle…');
+    const data = await api('sub-local', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-Device': encodeURIComponent(selectedHost),
+        'X-Filename': encodeURIComponent(file.name)
+      },
+      body: file
+    });
+    if (data?.status === 'ok') toast(data.message || 'Subtitle sent', 'success');
+    else toast(data?.error || 'Could not send subtitle.', 'error');
+  }, 'subtitle');
+}
+
 async function saveConfig() {
   const data = await api('config', {
     method: 'POST',
@@ -401,6 +431,7 @@ async function api(path, opts = {}) {
 }
 
 $('device-form').addEventListener('submit', saveDevice);
+$('local-subtitle-file').addEventListener('change', sendLocalSubtitle);
 $('cancel-device').onclick = () => $('device-dialog').close();
 $('device-dialog').addEventListener('cancel', event => {
   if ($('save-device').disabled) event.preventDefault();

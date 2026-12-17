@@ -29,7 +29,7 @@ final class Subtitles {
     private static final String EPISODE_NUMBER = "itemprop=\"episodeNumber\"";
     private static final Pattern DOWNLOAD_LINK = Pattern.compile("href=\"(/download/[^\"]+)\"");
     private static final int ARCHIVE_LIMIT = 16 * 1024 * 1024;
-    private static final int ENTRY_LIMIT = 4 * 1024 * 1024;
+    static final int ENTRY_LIMIT = 4 * 1024 * 1024;
     private static final int INFLATED_LIMIT = 64 * 1024 * 1024;
     private final Path cache;
     private final Path subscriptionConfig;
@@ -58,11 +58,23 @@ final class Subtitles {
         }
         Entry subtitle = select(archive, format, index);
         if (downloaded && !cacheConflicts()) AtomicFiles.replace(cache, key, archive);
-        String file = encode(subtitle.name).replace("+", "%20");
-        String type = format.equals("srt") ? "application/x-subrip" : "text/x-ssa";
-        URL download = new URL(feed, dumps.put(subtitle.content, type) + "/" + file);
-        request(new URL(device, "/action?do=refresh&type=subtitle&path=" + encode(download.toExternalForm())), null, 0);
+        push(device, feed, subtitle.name, subtitle.content);
         return subtitle.name;
+    }
+
+    void push(URL device, URL feed, String filename, byte[] contents) throws IOException {
+        String type = contentType(filename);
+        if (type == null) throw new IOException("Subtitle format must be SRT or ASS.");
+        String file = encode(filename).replace("+", "%20");
+        URL download = new URL(feed, dumps.put(contents, type) + "/" + file);
+        request(new URL(device, "/action?do=refresh&type=subtitle&path=" + encode(download.toExternalForm())), null, 0);
+    }
+
+    static String contentType(String filename) {
+        String name = filename.toLowerCase(Locale.ROOT);
+        if (name.endsWith(".srt")) return "application/x-subrip";
+        if (name.endsWith(".ass")) return "text/x-ssa";
+        return null;
     }
 
     private static URL downloadLink(URL search, String html, String season, String episode) throws IOException {

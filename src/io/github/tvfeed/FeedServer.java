@@ -204,6 +204,11 @@ final class FeedServer implements Closeable {
 
     static String readBody(Socket socket, InputStream input, Map<String, String> headers,
                            long deadline, int limit) throws IOException {
+        return new String(readBodyBytes(socket, input, headers, deadline, limit), StandardCharsets.UTF_8);
+    }
+
+    static byte[] readBodyBytes(Socket socket, InputStream input, Map<String, String> headers,
+                                long deadline, int limit) throws IOException {
         if (headers.containsKey("transfer-encoding")) throw new IOException();
         int length = Integer.parseInt(headers.getOrDefault("content-length", "0"));
         if (length < 1 || length > limit) throw new IOException();
@@ -216,7 +221,7 @@ final class FeedServer implements Closeable {
             if (count < 0) throw new IOException();
             offset += count;
         }
-        return new String(bytes, StandardCharsets.UTF_8);
+        return bytes;
     }
 
     static void respond(OutputStream output, String status, String type, byte[] data) throws IOException {

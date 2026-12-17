@@ -88,6 +88,9 @@ public final class SubtitlesTest {
             new Subtitles(cache, null, dumps).send(device, origin, series, base, "S2E04", 1, "srt");
             check(downloads.get() == 1, "archive cache persists across instances");
             check(readDump(notified.get(), 200).equals("other"), "the second push serves the new selection");
+            subtitles.push(device, origin, "Local caption.SRT", "local file".getBytes(StandardCharsets.UTF_8));
+            check(notified.get().getPath().endsWith("/Local%20caption.SRT") && readDump(notified.get(), 200).equals("local file"),
+                    "local subtitle uses the same dump and refresh flow");
             check(readDump(new URL(first, "ignore.ass"), 200).equals("second"),
                     "an earlier dump is unchanged and served by ID, regardless of its URL filename");
             byte[] config = "subscription config".getBytes(StandardCharsets.UTF_8);
