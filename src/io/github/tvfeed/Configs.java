@@ -58,7 +58,18 @@ final class Configs {
 
     static JSONObject fetchMerged(String primary, String secondary, JSONArray local, String include, String exclude)
             throws Exception {
-        return SiteRules.merge(fetch(primary), fetch(secondary), local, include, exclude);
+        JSONObject first = fetch(primary, "primary");
+        JSONObject second = fetch(secondary, "secondary");
+        int primarySites = siteCount(first), secondarySites = siteCount(second);
+        JSONObject merged = SiteRules.merge(first, second, local, include, exclude);
+        FeedLog.info("Subscription merge primarySites=" + primarySites + " secondarySites=" + secondarySites
+                + " localSites=" + local.length() + " mergedSites=" + siteCount(merged));
+        return merged;
+    }
+
+    private static int siteCount(JSONObject config) {
+        JSONArray sites = config.optJSONArray("sites");
+        return sites == null ? 0 : sites.length();
     }
 
     static String[] defaults(byte[] bytes) throws JSONException {
@@ -68,6 +79,17 @@ final class Configs {
         normalizeUrl(primary);
         normalizeUrl(secondary);
         return new String[]{primary, secondary};
+    }
+
+    private static JSONObject fetch(String url, String source) throws Exception {
+        try {
+            JSONObject config = fetch(url);
+            FeedLog.info("Subscription fetched source=" + source + " sites=" + siteCount(config));
+            return config;
+        } catch (Exception error) {
+            FeedLog.warn("Subscription fetch failed source=" + source + " reason=" + error.getClass().getSimpleName());
+            throw error;
+        }
     }
 
     private static JSONObject fetch(String url) throws Exception {

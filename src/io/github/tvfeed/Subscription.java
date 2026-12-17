@@ -14,7 +14,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 final class Subscription {
@@ -26,16 +25,14 @@ final class Subscription {
     private final Supplier<String> settings;
     private final GitHubAssets assets;
     private final Path cacheFile;
-    private final Consumer<String> warn;
     private String activeSources = "";
     private byte[] cached;
     private long nextRefresh = System.nanoTime();
 
-    Subscription(Supplier<String> settings, GitHubAssets assets, Path cacheFile, Consumer<String> warn) {
+    Subscription(Supplier<String> settings, GitHubAssets assets, Path cacheFile) {
         this.settings = settings;
         this.assets = assets;
         this.cacheFile = cacheFile.toAbsolutePath();
-        this.warn = warn;
     }
 
     byte[] config(BooleanSupplier stopped) {
@@ -45,7 +42,11 @@ final class Subscription {
             nextRefresh = System.nanoTime();
             cached = sources.isEmpty() ? null : readCache(sources);
         }
-        if (sources.isEmpty() || System.nanoTime() - nextRefresh < 0) return cached;
+        if (sources.isEmpty() || System.nanoTime() - nextRefresh < 0) {
+            FeedLog.info("Subscription " + (sources.isEmpty() ? "not configured"
+                    : cached == null ? "retry cooldown; no cache" : "using memory cache bytes=" + cached.length));
+            return cached;
+        }
         long cooldown = RETRY;
         try {
             String[] values = sources.split("\n", -1);
@@ -58,8 +59,11 @@ final class Subscription {
             cached = data;
             cooldown = FRESH;
             writeCache(sources, data, stopped);
+            FeedLog.info("Subscription refreshed bytes=" + data.length);
         } catch (Exception error) {
-            warn.accept("Config refresh or cache write failed: " + error.getClass().getSimpleName());
+            FeedLog.warn("Subscription " + (cooldown == FRESH ? "cache write failed; serving fresh data"
+                    : cached == null ? "refresh failed; no cache" : "refresh failed; serving cached data")
+                    + " reason=" + error.getClass().getSimpleName());
         } finally {
             nextRefresh = System.nanoTime() + cooldown;
         }
@@ -82,10 +86,11 @@ final class Subscription {
             } catch (NoSuchFileException ignored) {
                 return null;
             } catch (IOException error) {
-                warn.accept("Could not read cached config: " + error.getClass().getSimpleName());
+                FeedLog.warn("Could not read cached config: " + error.getClass().getSimpleName());
                 return null;
             }
         }
+        FeedLog.info("Subscription loaded disk cache bytes=" + data.length);
         return GitHubAssets.encodeSubscription(new String(data, StandardCharsets.UTF_8));
     }
 

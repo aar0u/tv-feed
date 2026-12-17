@@ -51,6 +51,8 @@ final class Subtitles {
         byte[] key = cacheKey(search, proxy, season, ep);
         byte[] archive = cacheConflicts() ? null : cached(key);
         boolean downloaded = archive == null;
+        FeedLog.info("Subtitle search device=" + device + " episode=" + FeedLog.label(episode.trim())
+                + " index=" + index + " format=" + format + " zip=" + (downloaded ? "miss" : "hit"));
         if (downloaded) {
             String html = new String(fetch(proxy, "/render", search, ENTRY_LIMIT, "span[" + EPISODE_NUMBER + "]"), StandardCharsets.UTF_8);
             archive = fetch(proxy, "/download", downloadLink(search, html, season, ep), ARCHIVE_LIMIT, null);
@@ -66,8 +68,11 @@ final class Subtitles {
         String type = contentType(filename);
         if (type == null) throw new IOException("Subtitle format must be SRT or ASS.");
         String file = encode(filename).replace("+", "%20");
-        URL download = new URL(feed, dumps.put(contents, type) + "/" + file);
-        request(new URL(device, "/action?do=refresh&type=subtitle&path=" + encode(download.toExternalForm())), null, 0);
+        String dump = dumps.put(contents, type);
+        URL download = new URL(feed, dump + "/" + file);
+        FeedLog.info("Subtitle stored " + dump + " file=" + FeedLog.label(filename) + " bytes=" + contents.length
+                + " notifying=" + device);
+        request("device refresh", new URL(device, "/action?do=refresh&type=subtitle&path=" + encode(download.toExternalForm())), null, 0);
     }
 
     static String contentType(String filename) {
@@ -165,15 +170,16 @@ final class Subtitles {
         } catch (JSONException error) {
             throw new IOException("Could not encode the Browser Fetch request.", error);
         }
-        return request(endpoint, body.toString().getBytes(StandardCharsets.UTF_8), limit);
+        return request("Browser Fetch " + path, endpoint, body.toString().getBytes(StandardCharsets.UTF_8), limit);
     }
 
     private static String encode(String value) throws IOException {
         return URLEncoder.encode(value, "UTF-8");
     }
 
-    private static byte[] request(URL url, byte[] body, int limit) throws IOException {
+    private static byte[] request(String action, URL url, byte[] body, int limit) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+        int status = 0;
         try {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(3000);
@@ -185,13 +191,21 @@ final class Subtitles {
                 connection.setFixedLengthStreamingMode(body.length);
                 try (OutputStream out = connection.getOutputStream()) { out.write(body); }
             }
-            int status = connection.getResponseCode();
+            status = connection.getResponseCode();
             if (status < 200 || status >= 300) throw new IOException("Subtitle request failed (HTTP " + status + ").");
-            if (limit == 0) return new byte[0];
+            if (limit == 0) {
+                FeedLog.info("Subtitle " + action + " accepted status=" + status);
+                return new byte[0];
+            }
             try (InputStream in = connection.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                 copy(in, out, limit);
+                FeedLog.info("Subtitle " + action + " finished status=" + status + " bytes=" + out.size());
                 return out.toByteArray();
             }
+        } catch (IOException error) {
+            FeedLog.warn("Subtitle " + action + " failed reason=" + error.getClass().getSimpleName()
+                    + (status > 0 ? " status=" + status : ""));
+            throw error;
         } finally {
             connection.disconnect();
         }

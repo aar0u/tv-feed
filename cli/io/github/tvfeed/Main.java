@@ -23,6 +23,11 @@ public final class Main {
             if (args.length > 1) System.exit(2);
             return;
         }
+        String logFormat = "java.util.logging.SimpleFormatter.format";
+        if (System.getProperty(logFormat) == null && System.getProperty("java.util.logging.config.file") == null
+                && System.getProperty("java.util.logging.config.class") == null) {
+            System.setProperty(logFormat, "%1$tF %1$tT %4$s %5$s%6$s%n");
+        }
         try {
             boolean useDefaults = args.length == 0;
             run(Paths.get(useDefaults ? "config.json" : args[0]).toAbsolutePath(), useDefaults);
@@ -42,7 +47,7 @@ public final class Main {
         InetAddress bind = LanAddress.resolve(listen);
         FileSources settings = new FileSources(config, sources(json));
         Path cache = config.resolveSibling(config.getFileName() + ".cache");
-        Subscription feed = new Subscription(settings::read, assets, cache, System.err::println);
+        Subscription feed = new Subscription(settings::read, assets, cache);
         Path runtime = config.resolveSibling("runtime.json");
         if (AtomicFiles.sameFile(runtime, config)) runtime = config.resolveSibling("history-runtime.json");
         HistoryWeb history = new HistoryWeb(Main::asset, runtime, config,

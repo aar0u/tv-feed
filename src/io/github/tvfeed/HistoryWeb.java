@@ -107,6 +107,7 @@ final class HistoryWeb implements FeedServer.Routes {
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
         } catch (Exception error) {
+            FeedLog.warn("OKTV " + FeedLog.label(path) + " failed reason=" + error.getClass().getSimpleName());
             error(socket, "502 Bad Gateway", "Could not complete the request. Check Upstash and the device connection.");
         }
         return true;
@@ -158,10 +159,12 @@ final class HistoryWeb implements FeedServer.Routes {
             AtomicFiles.replace(runtime, next.json().toString().getBytes(StandardCharsets.UTF_8));
             store = next;
         }
+        FeedLog.info("OKTV runtime settings saved");
         json(socket, new JSONObject().put("status", "saved"));
     }
 
     private void discover(Socket socket, UpstashHistory cloud) throws Exception {
+        FeedLog.info("Device discovery started on " + socket.getLocalAddress().getHostAddress());
         Map<String, String> found = DeviceDiscovery.scan(socket.getLocalAddress());
         JSONArray devices;
         synchronized (cloudLock) {
@@ -173,6 +176,7 @@ final class HistoryWeb implements FeedServer.Routes {
             devices = deviceList(saved);
             if (saved.size() != before) cloud.set(DEVICES, devices.toString());
         }
+        FeedLog.info("Device discovery found=" + found.size() + " registered=" + devices.length());
         sendDevices(socket, devices);
     }
 
@@ -212,6 +216,7 @@ final class HistoryWeb implements FeedServer.Routes {
             list = deviceList(devices);
             cloud.set(DEVICES, list.toString());
         }
+        FeedLog.info("Device registry updated method=" + method + " registered=" + list.length());
         sendDevices(socket, list);
     }
 
@@ -281,6 +286,7 @@ final class HistoryWeb implements FeedServer.Routes {
             return;
         }
         try {
+            FeedLog.info("History " + (restore ? "forward" : "capture") + " device=" + device);
             sync.run(restore, socket.getLocalPort());
             String message = restore ? "Forward done" : "Capture done";
             if (!restore) {
@@ -292,6 +298,7 @@ final class HistoryWeb implements FeedServer.Routes {
                     message += "; could not save the capture timestamp";
                 }
             }
+            FeedLog.info("History " + message + " device=" + device);
             json(socket, new JSONObject().put("status", "ok").put("message", message));
         } catch (IOException error) {
             error(socket, "502 Bad Gateway", error.getMessage());
@@ -344,6 +351,7 @@ final class HistoryWeb implements FeedServer.Routes {
             return;
         }
         try {
+            FeedLog.info("Subtitle local upload device=" + device + " file=" + FeedLog.label(filename) + " bytes=" + contents.length);
             subtitles.push(device, feed, filename, contents);
             json(socket, new JSONObject().put("status", "ok").put("message", "Subtitle sent: " + filename));
         } catch (IOException error) {
@@ -387,6 +395,7 @@ final class HistoryWeb implements FeedServer.Routes {
     }
 
     private static void error(Socket socket, String status, String message) throws IOException {
+        FeedLog.warn("OKTV status=" + status + " reason=" + message);
         try {
             JSONObject data = new JSONObject().put("status", "error").put("error", message);
             FeedServer.respond(socket.getOutputStream(), status, JSON, data.toString().getBytes(StandardCharsets.UTF_8));

@@ -66,8 +66,10 @@ final class GitHubAssets {
     }
 
     byte[] read(Asset asset) throws IOException {
-        byte[] data = remote(new URL(asset.url));
-        return data == null ? readBundled(asset.path) : data;
+        byte[] data = remote(asset.path, new URL(asset.url));
+        if (data == null) return readBundled(asset.path);
+        FeedLog.info("Asset " + asset.path + " source=github bytes=" + data.length);
+        return data;
     }
 
     <T> T read(Asset asset, Decode<T> decode) throws IOException, JSONException {
@@ -75,11 +77,14 @@ final class GitHubAssets {
     }
 
     <T> T read(String path, URL url, Decode<T> decode) throws IOException, JSONException {
-        byte[] data = remote(url);
+        byte[] data = remote(path, url);
         if (data != null) {
             try {
-                return decode.parse(data);
-            } catch (JSONException | IllegalArgumentException ignored) {
+                T parsed = decode.parse(data);
+                FeedLog.info("Asset " + path + " source=github bytes=" + data.length);
+                return parsed;
+            } catch (JSONException | IllegalArgumentException error) {
+                FeedLog.warn("Asset " + path + " GitHub payload rejected reason=" + error.getClass().getSimpleName());
             }
         }
         return decode.parse(readBundled(path));
@@ -108,8 +113,12 @@ final class GitHubAssets {
         return json.getBytes(StandardCharsets.UTF_8);
     }
 
-    private byte[] remote(URL url) throws IOException {
-        if (downloading || System.nanoTime() - retryAt < 0) return null;
+    private byte[] remote(String path, URL url) throws IOException {
+        boolean inProgress = downloading;
+        if (inProgress || System.nanoTime() - retryAt < 0) {
+            FeedLog.info("Asset " + path + " skipping GitHub reason=" + (inProgress ? "download-in-progress" : "retry-cooldown"));
+            return null;
+        }
         downloading = true;
         FutureTask<byte[]> attempt = new FutureTask<>(() -> {
             try {
@@ -123,9 +132,14 @@ final class GitHubAssets {
         worker.setDaemon(true);
         worker.start();
         try {
-            return attempt.get(WAIT_MS, TimeUnit.MILLISECONDS);
+            byte[] data = attempt.get(WAIT_MS, TimeUnit.MILLISECONDS);
+            if (data == null) FeedLog.warn("Asset " + path + " GitHub response unusable");
+            return data;
         } catch (TimeoutException | ExecutionException error) {
             retryAt = System.nanoTime() + RETRY_NANOS;
+            Throwable cause = error.getCause();
+            FeedLog.warn("Asset " + path + " GitHub fetch failed reason="
+                    + (cause == null ? error : cause).getClass().getSimpleName());
             return null;
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
@@ -135,7 +149,9 @@ final class GitHubAssets {
 
     private byte[] readBundled(String path) throws IOException {
         try (InputStream input = bundled.open(path)) {
-            return Configs.readBytes(input);
+            byte[] data = Configs.readBytes(input);
+            FeedLog.info("Asset " + path + " source=bundled bytes=" + data.length);
+            return data;
         }
     }
 

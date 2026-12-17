@@ -158,6 +158,7 @@ final class FeedServer implements Closeable {
                             });
                             return true;
                         } catch (RejectedExecutionException full) {
+                            FeedLog.warn("HTTP " + requestLabel(method, target) + " status=503 reason=workers-busy");
                             respond(socket.getOutputStream(), "503 Service Unavailable", JSON, EMPTY_JSON);
                         }
                     } else {
@@ -179,27 +180,48 @@ final class FeedServer implements Closeable {
 
     private void dispatch(Socket socket, BufferedInputStream input, String method, String target,
                           Map<String, String> headers, long deadline) throws IOException {
-        if (!routes.handle(socket, input, method, target, headers, deadline)) {
-            route(socket.getOutputStream(), method, target);
+        String request = requestLabel(method, target) + " peer=" + socket.getInetAddress().getHostAddress();
+        try {
+            String status = routes.handle(socket, input, method, target, headers, deadline)
+                    ? "" : " status=" + route(socket.getOutputStream(), method, target);
+            FeedLog.info("HTTP " + request + status);
+        } catch (IOException error) {
+            FeedLog.warn("HTTP " + request + " failed reason=" + error.getClass().getSimpleName());
+            throw error;
         }
     }
 
-    private void route(OutputStream output, String method, String target) throws IOException {
+    private static String requestLabel(String method, String target) {
+        int query = target.indexOf('?');
+        String path = query < 0 ? target : target.substring(0, query);
+        if (path.startsWith("/dump/")) path = "/dump/<file>";
+        else if (path.startsWith("/history/callback/")) path = "/history/callback/<id>";
+        return FeedLog.label(method) + " " + FeedLog.label(path);
+    }
+
+    private int route(OutputStream output, String method, String target) throws IOException {
         if (!method.equals("GET")) {
             respond(output, "405 Method Not Allowed", JSON, EMPTY_JSON);
-            return;
+            return 405;
         }
         int query = target.indexOf('?');
         String path = query < 0 ? target : target.substring(0, query);
         if (path.equals("/")) {
             byte[] data = subscription.config(() -> !acceptor.isOpen());
-            if (data == null) respond(output, "503 Service Unavailable", JSON, EMPTY_JSON);
-            else respond(output, "200 OK", JSON, data);
-        } else {
-            GitHubAssets.Asset script = GitHubAssets.Asset.script(path);
-            if (script == null) respond(output, "404 Not Found", JSON, EMPTY_JSON);
-            else respond(output, "200 OK", "text/javascript; charset=utf-8", subscription.script(script));
+            if (data == null) {
+                respond(output, "503 Service Unavailable", JSON, EMPTY_JSON);
+                return 503;
+            }
+            respond(output, "200 OK", JSON, data);
+            return 200;
         }
+        GitHubAssets.Asset script = GitHubAssets.Asset.script(path);
+        if (script == null) {
+            respond(output, "404 Not Found", JSON, EMPTY_JSON);
+            return 404;
+        }
+        respond(output, "200 OK", "text/javascript; charset=utf-8", subscription.script(script));
+        return 200;
     }
 
     static String readBody(Socket socket, InputStream input, Map<String, String> headers,
