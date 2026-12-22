@@ -15,10 +15,8 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.text.SimpleDateFormat;
-import java.util.Date;
+import java.time.Instant;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -26,6 +24,7 @@ final class HistoryWeb implements FeedServer.Routes {
     private static final String JSON = "application/json";
     private static final String CONFIG = "oktv:config";
     private static final String DEVICES = "oktv:devices";
+    private static final String ADDRESS_RULE = "Use a private IPv4 HTTP(S) address or an https:// domain, without a path.";
     private static final int MAX_SETTINGS = 8192;
     private final GitHubAssets.Bundled assets;
     private final Path runtime;
@@ -197,7 +196,7 @@ final class HistoryWeb implements FeedServer.Routes {
                 String host = body.getString("ip").trim().replaceFirst("/+$", "");
                 String name = body.getString("name").trim();
                 if (name.isEmpty() || deviceUrl(host) == null) {
-                    error(socket, "400 Bad Request", "Enter a name and a private IPv4 HTTP(S) address.");
+                    error(socket, "400 Bad Request", name.isEmpty() ? "Enter a device name." : ADDRESS_RULE);
                     return;
                 }
                 if (devices.containsKey(host) && (method.equals("POST") || !host.equals(old))) {
@@ -276,8 +275,12 @@ final class HistoryWeb implements FeedServer.Routes {
         }
         URL device = deviceUrl(host);
         String name = readDevices(cloud).get(host);
-        if (device == null || name == null) {
+        if (name == null) {
             error(socket, "400 Bad Request", "Scan or add a device first.");
+            return;
+        }
+        if (device == null) {
+            error(socket, "400 Bad Request", ADDRESS_RULE);
             return;
         }
         HistorySync sync = new HistorySync(device, socket.getLocalAddress(), cloud);
@@ -292,7 +295,7 @@ final class HistoryWeb implements FeedServer.Routes {
             if (!restore) {
                 try {
                     JSONObject capture = new JSONObject().put("lastCaptureDev", name)
-                            .put("lastCaptureTime", new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new Date()));
+                            .put("lastCaptureTime", Instant.now().toString());
                     updateConfig(cloud, capture, "lastCaptureDev", "lastCaptureTime");
                 } catch (IOException | JSONException error) {
                     message += "; could not save the capture timestamp";
@@ -361,8 +364,12 @@ final class HistoryWeb implements FeedServer.Routes {
 
     private static URL subtitleDevice(Socket socket, UpstashHistory cloud, String host) throws IOException, JSONException {
         URL device = deviceUrl(host);
-        if (device == null || !readDevices(cloud).containsKey(host)) {
+        if (!readDevices(cloud).containsKey(host)) {
             error(socket, "400 Bad Request", "Scan or add a device first.");
+            return null;
+        }
+        if (device == null || !isIpv4(device)) {
+            error(socket, "400 Bad Request", "Subtitles need a device with a private IPv4 address.");
             return null;
         }
         if (socket.getLocalAddress().isLoopbackAddress() && !InetAddress.getByName(device.getHost()).isLoopbackAddress()) {
@@ -376,14 +383,21 @@ final class HistoryWeb implements FeedServer.Routes {
         return new URL("http", socket.getLocalAddress().getHostAddress(), socket.getLocalPort(), "/");
     }
 
-    private static URL deviceUrl(String host) {
+    private static boolean isIpv4(URL url) {
+        return url.getHost().matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}");
+    }
+
+    static URL deviceUrl(String host) {
         try {
             URL url = new URL(host);
-            String ip = url.getHost();
-            if (!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}") || url.getUserInfo() != null || url.getRef() != null
+            if (url.getUserInfo() != null || url.getRef() != null
                     || url.getQuery() != null || !url.getPath().isEmpty() || url.getPort() == 0 || url.getPort() > 65535
                     || !(url.getProtocol().equals("http") || url.getProtocol().equals("https"))) return null;
-            InetAddress address = InetAddress.getByName(ip);
+            if (!isIpv4(url)) {
+                return url.getProtocol().equals("https")
+                        && url.getHost().matches("(?i)([a-z0-9-]+\\.)+[a-z][a-z0-9-]+") ? url : null;
+            }
+            InetAddress address = InetAddress.getByName(url.getHost());
             return address instanceof Inet4Address && (address.isLoopbackAddress() || LanAddress.isPrivateIpv4(address)) ? url : null;
         } catch (IOException error) {
             return null;

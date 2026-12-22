@@ -304,7 +304,8 @@ async function doHist(mode) {
   });
   if (data && data.status === 'ok') {
     toast(data.message || (mode === 'forward' ? 'Forward done' : 'Capture done'), 'success');
-    if (mode === 'capture' || mode === '') loadConfig();
+    const cfg = await api('config');
+    if (cfg && !cfg.error) updateLastCapture(cfg);
   } else {
     toast(data && data.error ? data.error : 'Failed', 'error');
   }
@@ -412,7 +413,15 @@ function updateLastCapture(cfg) {
     el.textContent = 'No capture yet.';
     return;
   }
-  el.textContent = `Last capture: ${cfg.lastCaptureTime} from ${cfg.lastCaptureDev}`;
+  el.textContent = `Last capture: ${localCaptureTime(cfg.lastCaptureTime)} from ${cfg.lastCaptureDev}`;
+}
+
+function localCaptureTime(value) {
+  // Older records hold "MM-dd HH:mm" without a zone, which Date would misparse.
+  if (!/^\d{4}-.*Z$/.test(value)) return value;
+  const time = new Date(value);
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(time.getMonth() + 1)}-${pad(time.getDate())} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
 }
 
 async function api(path, opts = {}) {

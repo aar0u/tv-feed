@@ -33,7 +33,9 @@ java -jar tv-feed.jar
 
 在网页底部粘贴原版 `runtime.json`（`upstashURL`、`upstashToken`）并保存，立即生效。JAR 也可直接读取与 `config.json` 同目录的 `runtime.json`。点 **Scan** 查找同网段设备，或手动添加。设备列表、设置和历史备份沿用 OKTV 的 Upstash 数据。
 
-选中设备后用 **Capture** 备份、**Forward** 恢复。恢复用目标当前的点播 URL，不清空设备历史；读不到当前 URL 就停止。设备须能回连服务端口。
+选中设备后用 **Capture** 备份、**Forward** 恢复。恢复用目标当前的点播 URL，不清空设备历史；读不到当前 URL 就停止。FongMi 设备须能回连服务端口。
+
+设备地址可用私有 IPv4，或 `https://` 域名（如远端的 tvbox-web，它在响应里直接返回历史，无需回连）。域名设备只支持历史同步，不支持推送字幕。
 
 云端只维护一份共享历史，不按订阅 URL 拆分。换设备或订阅 URL 时先 **Forward** 再 **Capture**。**Capture** 以本次导出中最旧一条记录的时间为界：云端独有的记录早于界线就保留，等于或晚于界线就视为已删除。空历史不会覆盖备份。不要用同一份备份同步彼此独立的片库。
 

@@ -27,6 +27,13 @@ public final class HistorySyncTest {
             + "{\"key\":\"s@@@deleted@@@1\",\"createTime\":25}]";
 
     public static void main(String[] args) throws Exception {
+        for (String host : new String[]{"http://192.168.1.20:9978", "https://10.0.0.2", "https://tv.example.com", "https://tv.example.com:8443"}) {
+            check(HistoryWeb.deviceUrl(host) != null, "accept device " + host);
+        }
+        for (String host : new String[]{"http://tv.example.com", "https://8.8.8.8", "https://localhost", "https://2130706433",
+                "https://127.1", "https://[::1]", "https://user@tv.example.com", "https://tv.example.com/path", "ftp://tv.example.com", ""}) {
+            check(HistoryWeb.deviceUrl(host) == null, "reject device " + host);
+        }
         InetSocketAddress loopback = new InetSocketAddress(FeedServer.LOOPBACK, 0);
         HttpServer fongmi = HttpServer.create(loopback, 0);
         AtomicReference<HistorySync.Backup> saved = new AtomicReference<>(
