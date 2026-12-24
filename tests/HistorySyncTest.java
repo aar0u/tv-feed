@@ -5,10 +5,8 @@ import com.sun.net.httpserver.HttpServer;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.net.URL;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
@@ -53,16 +51,11 @@ public final class HistorySyncTest {
         fongmi.createContext("/action", exchange -> device(exchange, restored, legacy.get()));
         fongmi.start();
         HistorySync history = new HistorySync(new URL("http", "127.0.0.1", fongmi.getAddress().getPort(), ""), loopback.getAddress(), store);
-        FeedServer.Routes routes = new FeedServer.Routes() {
-            @Override public boolean background(String target) { return target.equals("/api/restore"); }
-
-            @Override public boolean handle(Socket socket, BufferedInputStream input, String method, String target,
-                                            Map<String, String> headers, long deadline) throws IOException {
-                if (!background(target)) return history.handle(socket, input, method, target, headers, deadline);
-                history.run(true, socket.getLocalPort());
-                FeedServer.respond(socket.getOutputStream(), "200 OK", "text/plain", new byte[]{'O', 'K'});
-                return true;
-            }
+        FeedServer.Routes routes = (socket, input, method, target, headers, deadline) -> {
+            if (!target.equals("/api/restore")) return history.handle(socket, input, method, target, headers, deadline);
+            history.run(true, socket.getLocalPort());
+            FeedServer.respond(socket.getOutputStream(), "200 OK", "text/plain", new byte[]{'O', 'K'});
+            return true;
         };
         try (FeedServer server = new FeedServer(loopback, null, routes)) {
             Thread listener = new Thread(() -> {

@@ -45,6 +45,7 @@ public final class FeedServerTest {
                         "subscription merges both upstream feeds");
                 check(get(server.port(), "/js/9anime.js?v=1", 200).equals("export default 123;"), "bundled script served");
                 get(server.port(), "/js/unknown.js", 404);
+                checkIdleConnections(server);
                 checkRuntimeSave(server, runtime);
                 checkAssets(url);
             } finally {
@@ -89,6 +90,15 @@ public final class FeedServerTest {
         worker.setDaemon(true);
         worker.start();
         return server;
+    }
+
+    private static void checkIdleConnections(FeedServer server) throws Exception {
+        try (Socket first = new Socket(FeedServer.LOOPBACK, server.port());
+             Socket second = new Socket(FeedServer.LOOPBACK, server.port())) {
+            long start = System.nanoTime();
+            get(server.port(), "/js/unknown.js", 404);
+            check(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 1_500, "idle connections must not delay requests");
+        }
     }
 
     private static void checkRuntimeSave(FeedServer server, Path runtime) throws Exception {

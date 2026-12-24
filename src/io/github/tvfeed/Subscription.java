@@ -35,7 +35,7 @@ final class Subscription {
         this.cacheFile = cacheFile.toAbsolutePath();
     }
 
-    byte[] config(BooleanSupplier stopped) {
+    synchronized byte[] config(BooleanSupplier stopped) {
         String sources = settings.get();
         if (!sources.equals(activeSources)) {
             activeSources = sources;
@@ -70,7 +70,8 @@ final class Subscription {
         return cached;
     }
 
-    byte[] script(GitHubAssets.Asset script) throws IOException {
+    // Overlapping asset reads would skip GitHub and fall back to the bundled copy.
+    synchronized byte[] script(GitHubAssets.Asset script) throws IOException {
         return assets.read(script);
     }
 

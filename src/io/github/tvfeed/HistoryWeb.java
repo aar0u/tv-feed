@@ -54,17 +54,13 @@ final class HistoryWeb implements FeedServer.Routes {
         return subscriptionConfig != null && AtomicFiles.sameFile(runtime, subscriptionConfig);
     }
 
-    @Override public boolean background(String target) {
-        return target.startsWith("/api/") || dumps.background(target);
-    }
-
     @Override public boolean handle(Socket socket, BufferedInputStream input, String method, String target,
                                     Map<String, String> headers, long deadline) throws IOException {
         HistorySync sync = active.get();
         if (sync != null && sync.handle(socket, input, method, target, headers, deadline)) return true;
         if (dumps.handle(socket, input, method, target, headers, deadline)) return true;
         if (method.equals("GET") && staticAsset(socket, target)) return true;
-        if (!background(target)) return false;
+        if (!target.startsWith("/api/")) return false;
         int query = target.indexOf('?');
         String path = query < 0 ? target : target.substring(0, query);
         String host = headers.getOrDefault("host", "");

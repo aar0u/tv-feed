@@ -64,13 +64,9 @@ final class Dumps implements FeedServer.Routes {
         initialized = true;
     }
 
-    @Override public boolean background(String target) {
-        return target.startsWith(PREFIX);
-    }
-
     @Override public boolean handle(Socket socket, BufferedInputStream input, String method, String target,
                                     Map<String, String> headers, long deadline) throws IOException {
-        if (!background(target)) return false;
+        if (!target.startsWith(PREFIX)) return false;
         if (!method.equals("GET")) {
             FeedServer.respond(socket.getOutputStream(), "405 Method Not Allowed", "text/plain", new byte[0]);
             return true;

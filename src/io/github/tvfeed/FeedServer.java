@@ -41,7 +41,6 @@ final class FeedServer implements Closeable {
     interface Routes {
         boolean handle(Socket socket, BufferedInputStream input, String method, String target,
                        Map<String, String> headers, long deadline) throws IOException;
-        default boolean background(String target) { return false; }
     }
 
     private final Subscription subscription;
@@ -50,7 +49,7 @@ final class FeedServer implements Closeable {
     private final List<ServerSocketChannel> listeners = new ArrayList<>(2);
     private final int port;
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
-    private final ThreadPoolExecutor requests = new ThreadPoolExecutor(0, 4, 15, TimeUnit.SECONDS, new SynchronousQueue<>());
+    private final ThreadPoolExecutor requests = new ThreadPoolExecutor(0, 16, 15, TimeUnit.SECONDS, new SynchronousQueue<>());
 
     FeedServer(InetSocketAddress address, Subscription subscription, Routes routes) throws IOException {
         this.subscription = subscription;
@@ -114,19 +113,24 @@ final class FeedServer implements Closeable {
 
     private void serveClient(Socket client) {
         clients.add(client);
-        boolean handedOff = false;
         try {
-            if (!acceptor.isOpen()) return;
-            client.setSoTimeout(REQUEST_TIMEOUT_MS);
-            handedOff = handle(client);
-        } catch (IOException ignored) {
-            // A disconnected client does not stop the listener.
-        } finally {
-            if (!handedOff) closeClient(client);
+            // Browsers open spare connections that send nothing, so even reading headers must not block the acceptor.
+            requests.execute(() -> {
+                try {
+                    client.setSoTimeout(REQUEST_TIMEOUT_MS);
+                    handle(client);
+                } catch (IOException ignored) {
+                } finally {
+                    closeClient(client);
+                }
+            });
+        } catch (RejectedExecutionException rejected) {
+            if (acceptor.isOpen()) FeedLog.warn("HTTP connection dropped reason=workers-busy");
+            closeClient(client);
         }
     }
 
-    private boolean handle(Socket socket) throws IOException {
+    private void handle(Socket socket) throws IOException {
         BufferedInputStream input = new BufferedInputStream(socket.getInputStream());
         ByteArrayOutputStream line = new ByteArrayOutputStream();
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(REQUEST_TIMEOUT_MS);
@@ -134,7 +138,7 @@ final class FeedServer implements Closeable {
         Map<String, String> headers = new HashMap<>();
         for (int size = 0; size < MAX_HEADERS && System.nanoTime() - deadline < 0; size++) {
             int b = input.read();
-            if (b < 0) return false;
+            if (b < 0) return;
             if (b != '\n') {
                 line.write(b);
                 continue;
@@ -145,26 +149,8 @@ final class FeedServer implements Closeable {
                 if (System.nanoTime() - deadline < 0 && request.length == 3
                         && request[1].startsWith("/")
                         && (request[2].equals("HTTP/1.0") || request[2].equals("HTTP/1.1"))) {
-                    String method = request[0], target = request[1];
-                    if (routes.background(target)) {
-                        try {
-                            requests.execute(() -> {
-                                try {
-                                    dispatch(socket, input, method, target, headers, deadline);
-                                } catch (IOException ignored) {
-                                } finally {
-                                    closeClient(socket);
-                                }
-                            });
-                            return true;
-                        } catch (RejectedExecutionException full) {
-                            FeedLog.warn("HTTP " + requestLabel(method, target) + " status=503 reason=workers-busy");
-                            respond(socket.getOutputStream(), "503 Service Unavailable", JSON, EMPTY_JSON);
-                        }
-                    } else {
-                        dispatch(socket, input, method, target, headers, deadline);
-                    }
-                    return false;
+                    dispatch(socket, input, request[0], request[1], headers, deadline);
+                    return;
                 }
                 break;
             } else {
@@ -175,7 +161,6 @@ final class FeedServer implements Closeable {
             line.reset();
         }
         respond(socket.getOutputStream(), "400 Bad Request", JSON, EMPTY_JSON);
-        return false;
     }
 
     private void dispatch(Socket socket, BufferedInputStream input, String method, String target,
