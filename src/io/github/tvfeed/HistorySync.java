@@ -123,7 +123,8 @@ final class HistorySync implements FeedServer.Routes {
             if (restore) {
                 failure = "The target device did not accept the history.";
                 String body = "config=" + encode(current.config.toString()) + "&targets=" + encode(old.targets.toString());
-                if (!post(action(0), FORM, body, null).trim().equals("OK")) throw new IOException();
+                // Without force, FongMi only adds rows, so the next capture would bring back history deleted on another device.
+                if (!post(new URL(action(0) + "&force=true"), FORM, body, null).trim().equals("OK")) throw new IOException();
                 FeedLog.info("History forward accepted records=" + previous);
             } else {
                 failure = "could not save history backup";

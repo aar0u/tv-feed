@@ -116,7 +116,7 @@ public final class HistorySyncTest {
                         "config=" + URLEncoder.encode(CURRENT, "UTF-8") + "&targets=" + URLEncoder.encode(RECENT, "UTF-8"), null);
                 check(result.equals("OK"), "callback was served while device export was still waiting");
             } else {
-                check("do=sync&mode=0&type=history".equals(action), "restore does not force-delete history");
+                check("do=sync&mode=0&type=history&force=true".equals(action), "restore replaces the device's history");
                 restored.set(new HistorySync.Backup(config, new JSONArray(fields.get("targets"))));
             }
             request.sendResponseHeaders(200, 2);
