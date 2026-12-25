@@ -619,7 +619,7 @@ const __hgSecurity = (() => {
     let mobileNonce;
 
     function medusaV5(q, digest, stamp, params) {
-        // layout from open-player PR #115: field 21 = 312 plus the full device block (377 now gets empty bodies)
+        // field 21 is the device status a real phone reports; the service answers other values (312, 377) with an empty body
         mobileNonce ||= base64(randomBytes(18)).replace(/\+/g, '-').replace(/\//g, '_');
         const token = 'A' + mobileNonce.slice(0, 24), brand = params.device_brand || 'HONOR';
         const device = proto([
@@ -641,7 +641,7 @@ const __hgSecurity = (() => {
             B(1, mobileMagic), I(2, 5), I(3, rand32()), S(4, params.aid), S(5, params.device_id), S(6, mobileLicense),
             S(7, params.version_name), S(8, 'v04.10.03-ml-android'), I(9, 0x040a0300), B(10, flags), I(12, stamp),
             B(13, hash), B(14, q.subarray(0, 6)), B(15, proto([I(1, 305), I(2, 4), I(3, 694367), I(5, 1621072674)])), S(16, token),
-            I(17, stamp), S(20, 'none'), I(21, 312), B(23, env),
+            I(17, stamp), S(20, 'none'), I(21, 369), B(23, env),
             S(24, '{"cmr":16777216,"cmr2":16777216,"un_h":11,"vpn":0,"kd":0,"dyn":"","do":1,"tk":true}')
         ]);
         return packMedusa({data, q, hash, khronos: stamp, hashRandom: rand32(), xmRandom: rand32(),
@@ -686,7 +686,7 @@ const __hgApi = (() => {
     } = __hgSign;
     const {helios, medusa, signMobile} = __hgSecurity;
     const HOST = 'https://api5-normal-sinfonlinea.fqnovel.com';
-    // routes and v5 profile per open-player app-source.js; video_tab is the fallback
+    // routes per open-player app-source.js; video_tab is the fallback
     const PLAYER_URLS = [
         'https://reading.snssdk.com/novel/player/multi_video_model/player/v1',
         'https://api5-normal-sinfonlinea.fqnovel.com/novel/player/multi_video_model/player/v1',
@@ -700,10 +700,9 @@ const __hgApi = (() => {
         'https://api5-normal-lf.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/'
     ];
     const V5_UA = 'com.phoenix.read/73932 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)';
-    const V5_PROFILE = {
-        aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
-        channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10',
-        os_version: '12', update_version_code: '74332'
+    const V5_VERSION = {
+        version_code: '74332', version_name: '7.4.3.32', manifest_version_code: '74332',
+        update_version_code: '74332', pv_player: '74332'
     };
     // 與目前提供的 novel.apk（com.phoenix.read 7.3.7.32）保持一致。
     const UA ='com.phoenix.read/73732 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)';
@@ -907,11 +906,11 @@ const __hgApi = (() => {
     }
 
     async function videoDetail(http, device, seriesId) {
-        const data = await signedPost(http, '/novel/player/video_detail/v1/', device, {
+        const data = await v5Post(http, HOST + '/novel/player/video_detail/v1/', device, {
             series_id: String(seriesId),
             need_video_detail_info: true,
             biz_param: bizParam()
-        });
+        }, true);
         const vd = data.video_data || {};
         if (!vd || !Array.isArray(vd.video_list)) throw new Error('詳情缺少分集');
         return vd;
@@ -1001,9 +1000,9 @@ const __hgApi = (() => {
         return 'install_id=' + device.install_id + '; store-region=cn-bj; store-region-src=did';
     }
 
-    // Key order matches upstream: profile, version overrides, identity, then request fields.
+    // The full phone profile is required: with a short one, newly registered devices get empty bodies.
     function v5Params(device, versions, extra) {
-        return {...V5_PROFILE, ...versions, iid: device.install_id, cdid: device.cdid || '', device_id: device.device_id, ...extra};
+        return {...commonParams(device), ...V5_VERSION, ...versions, ...extra};
     }
 
     function modelOf(entry) {
@@ -1012,19 +1011,11 @@ const __hgApi = (() => {
         return object(model) && (array(model.video_list).length || model.fallback_api) ? model : null;
     }
 
-    async function playerModel(http, device, vid, url) {
+    async function v5Post(http, url, device, payload, bigIds) {
         const params = v5Params(device, {}, {});
-        const body = gzipStore(toBytes(JSON.stringify({
-            biz_param: {
-                detail_page_version: 0, device_level: 1, disable_digg_stat: false, disable_video_relate_book: false,
-                need_all_video_definition: true, need_mp4_align: false, use_os_player: false,
-                use_server_dns: false, video_platform: 1024
-            },
-            mixed_video_id_map: {'1004': [vid]},
-            dr_scene: 'player'
-        })));
+        const body = gzipStore(toBytes(JSON.stringify(payload)));
         const signed = signMobile(encodeQuery(params), params, body);
-        const data = responseData(await http(url + '?' + signed.query, {
+        return responseData(await http(url + '?' + signed.query, {
             method: 'POST',
             headers: {
                 'User-Agent': V5_UA, Accept: 'application/json', Cookie: deviceCookie(device),
@@ -1034,7 +1025,19 @@ const __hgApi = (() => {
             body: Array.from(body),
             redirect: 0,
             timeout: 10000
-        }));
+        }), bigIds);
+    }
+
+    async function playerModel(http, device, vid, url) {
+        const data = await v5Post(http, url, device, {
+            biz_param: {
+                detail_page_version: 0, device_level: 1, disable_digg_stat: false, disable_video_relate_book: false,
+                need_all_video_definition: true, need_mp4_align: false, use_os_player: false,
+                use_server_dns: false, video_platform: 1024
+            },
+            mixed_video_id_map: {'1004': [vid]},
+            dr_scene: 'player'
+        });
         return modelOf(data[vid]);
     }
 

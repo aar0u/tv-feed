@@ -39,7 +39,7 @@ public final class Main {
     }
 
     private static void run(Path config, boolean useDefaults) throws IOException, JSONException {
-        GitHubAssets assets = new GitHubAssets(Main::asset);
+        GitHubAssets assets = new GitHubAssets(Main::asset, config.getParent());
         JSONObject json = initialConfig(config, useDefaults, assets);
         String listen = json.has("listen") ? json.getString("listen") : null;
         int port = json.has("port") ? Integer.parseInt(json.get("port").toString()) : FeedServer.DEFAULT_PORT;

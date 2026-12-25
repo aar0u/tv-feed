@@ -62,7 +62,7 @@ public final class ConfigService extends Service {
 
     private void startListener(InetAddress address) {
         FeedSettings settings = new FeedSettings(this);
-        Subscription subscription = new Subscription(settings::sources, new GitHubAssets(getAssets()::open),
+        Subscription subscription = new Subscription(settings::sources, new GitHubAssets(getAssets()::open, getFilesDir().toPath()),
                 new File(getFilesDir(), "subscription-v4.cache").toPath());
         try {
             HistoryWeb history = new HistoryWeb(getAssets()::open, new File(getFilesDir(), "runtime.json").toPath(),

@@ -8,7 +8,7 @@
 2. 确认主、副订阅 URL 和筛选词，点 **Start service**。**Reset URLs to defaults** 只填回默认地址，不会自动保存；筛选栏留空则不过滤。
 3. 点 **Copy URL**，把地址填到播放器的「点播」。同一台电视也可用 `http://127.0.0.1:18788/`；其他设备用电视的局域网 IPv4。只在可信局域网使用，电视 IP 变化后重启服务。
 
-同一按钮启停服务；**Start on boot** 独立设置，默认关闭。默认 URL、站点清单和 JS 优先从本仓库的 GitHub 获取，失败时读 APK 内置副本。加载 JS 时，播放器需支持 QuickJS，TV Feed 也需保持运行。
+同一按钮启停服务；**Start on boot** 独立设置，默认关闭。默认 URL、站点清单和 JS 优先从本仓库的 GitHub 获取，失败时读上次下载成功的副本，从没下载成功过才读 APK 内置副本。加载 JS 时，播放器需支持 QuickJS，TV Feed 也需保持运行。
 
 服务运行时改地址或筛选词，点 **Apply URLs and filters** 保存更改，再重载播放器里的订阅，不用重启服务。
 
@@ -20,7 +20,7 @@
 java -jar tv-feed.jar
 ```
 
-当前目录没有 `config.json` 时，首次启动优先用 GitHub 上的默认订阅，失败时用 JAR 内置副本，并生成 `config.json`。之后可以编辑 `primary` 和 `secondary`。也可以用 `java -jar tv-feed.jar /path/to/config.json` 指定已有文件。
+当前目录没有 `config.json` 时，首次启动优先用 GitHub 上的默认订阅，失败时用上次下载的副本或 JAR 内置副本，并生成 `config.json`。之后可以编辑 `primary` 和 `secondary`。也可以用 `java -jar tv-feed.jar /path/to/config.json` 指定已有文件。
 
 - 把终端打印的 `Feed` 地址填到播放器；`Web` 地址用浏览器打开。JAR 和 APK 都默认监听 `127.0.0.1` 和检测到的局域网 IPv4，优先选默认路由的私有 IPv4；没有局域网地址时只监听本机。JAR 的 `listen` 可替换自动检测的地址，仍保留回环；设为 `127.0.0.1` 则只监听本机。`port` 默认 `18788`。只在可信局域网使用。
 - `include`、`exclude` 用逗号分隔，省略用默认词，留空不过滤。每次拉订阅时重读文件，无效时沿用上次设置。改监听地址或端口后需重启。

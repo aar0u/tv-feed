@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
             new int[]{0xff30323a, 0xff8dbbf5, 0xffb9dbff, 0xffb9dbff, 0xff3d414c});
     private static final ColorStateList BUTTON_TEXT = new ColorStateList(BUTTON_STATES,
             new int[]{0xffa9acb4, 0xff10223d, 0xff10223d, 0xff10223d, 0xffffffff});
-    private final GitHubAssets assets = new GitHubAssets(path -> getAssets().open(path));
+    private GitHubAssets assets;
     private FeedSettings settings;
     private TextView serviceStatus;
     private Button serviceButton;
@@ -62,6 +62,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        assets = new GitHubAssets(path -> getAssets().open(path), getFilesDir().toPath());
         settings = new FeedSettings(this);
         int inset = Math.round(24 * getResources().getDisplayMetrics().density);
         LinearLayout root = new LinearLayout(this);

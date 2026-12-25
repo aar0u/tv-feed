@@ -16,6 +16,7 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
@@ -47,7 +48,7 @@ public final class FeedServerTest {
                 get(server.port(), "/js/unknown.js", 404);
                 checkIdleConnections(server);
                 checkRuntimeSave(server, runtime);
-                checkAssets(url);
+                checkAssets(url, directory);
             } finally {
                 upstream.stop(0);
             }
@@ -60,10 +61,9 @@ public final class FeedServerTest {
                 get(server.port(), "/", 503);
             }
         } finally {
-            Files.deleteIfExists(backup);
-            Files.deleteIfExists(cache);
-            Files.deleteIfExists(subscription);
-            Files.deleteIfExists(runtime);
+            try (DirectoryStream<Path> files = Files.newDirectoryStream(directory)) {
+                for (Path file : files) Files.delete(file);
+            }
             Files.deleteIfExists(directory);
         }
         System.out.println("Shared subscription server checks passed");
@@ -77,7 +77,7 @@ public final class FeedServerTest {
             if (path.equals("js/9anime.js")) return new ByteArrayInputStream(utf8("export default 123;"));
             throw new FileNotFoundException(path);
         };
-        Subscription subscription = new Subscription(() -> sources, new GitHubAssets(bundled), cache);
+        Subscription subscription = new Subscription(() -> sources, new GitHubAssets(bundled, cache.getParent()), cache);
         FeedServer server = new FeedServer(address, subscription,
                 new HistoryWeb(bundled, runtime, runtime.resolveSibling("config.json"), runtime.resolveSibling("dumps")));
         Thread worker = new Thread(() -> {
@@ -128,9 +128,9 @@ public final class FeedServerTest {
         }
     }
 
-    private static void checkAssets(String upstream) throws Exception {
+    private static void checkAssets(String upstream, Path directory) throws Exception {
         byte[] bundled = utf8("[{\"api\":\"./js/9anime.js\"}]");
-        GitHubAssets assets = new GitHubAssets(path -> new ByteArrayInputStream(bundled));
+        GitHubAssets assets = new GitHubAssets(path -> new ByteArrayInputStream(bundled), directory);
         URL online = new URL(upstream + "/primary");
         check(assets.read("sites.json", online, data -> new String(data, StandardCharsets.UTF_8)).contains("Primary Site"),
                 "prefer remote asset");
@@ -139,6 +139,9 @@ public final class FeedServerTest {
         check(assets.read("sites.json", new URL(upstream + "/slow"), GitHubAssets::sites).length() == 1
                         && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 3_000,
                 "trickling asset falls back within the overall deadline");
+        // GitHub is now in its retry cooldown, as it is when unreachable.
+        check(assets.read("sites.json", online, data -> new String(data, StandardCharsets.UTF_8)).contains("Primary Site"),
+                "unreachable GitHub falls back to the last download, not the bundled copy");
     }
 
     private static void trickle(HttpExchange exchange) throws IOException {

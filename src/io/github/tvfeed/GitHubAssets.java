@@ -8,6 +8,10 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -58,17 +62,22 @@ final class GitHubAssets {
     }
 
     private final Bundled bundled;
+    private final Path directory;
     private long retryAt = System.nanoTime();
     private volatile boolean downloading;
 
-    GitHubAssets(Bundled bundled) {
+    GitHubAssets(Bundled bundled, Path directory) {
         this.bundled = bundled;
+        this.directory = directory;
     }
 
     byte[] read(Asset asset) throws IOException {
         byte[] data = remote(asset.path, new URL(asset.url));
-        if (data == null) return readBundled(asset.path);
-        FeedLog.info("Asset " + asset.path + " source=github bytes=" + data.length);
+        if (data == null) {
+            byte[] saved = saved(asset.path);
+            return saved != null ? saved : readBundled(asset.path);
+        }
+        save(asset.path, data);
         return data;
     }
 
@@ -81,13 +90,49 @@ final class GitHubAssets {
         if (data != null) {
             try {
                 T parsed = decode.parse(data);
-                FeedLog.info("Asset " + path + " source=github bytes=" + data.length);
+                save(path, data);
                 return parsed;
             } catch (JSONException | IllegalArgumentException error) {
                 FeedLog.warn("Asset " + path + " GitHub payload rejected reason=" + error.getClass().getSimpleName());
             }
         }
+        byte[] saved = saved(path);
+        if (saved != null) {
+            try {
+                return decode.parse(saved);
+            } catch (JSONException | IllegalArgumentException error) {
+                FeedLog.warn("Asset " + path + " saved copy rejected reason=" + error.getClass().getSimpleName());
+            }
+        }
         return decode.parse(readBundled(path));
+    }
+
+    private Path copy(String path) {
+        return directory.resolve(".asset-" + path.replace('/', '-'));
+    }
+
+    // The last good download is newer than the copy built into the app, so it is the better fallback.
+    private void save(String path, byte[] data) {
+        FeedLog.info("Asset " + path + " source=github bytes=" + data.length);
+        try {
+            Path file = copy(path);
+            if (!Files.exists(file) || !Arrays.equals(Files.readAllBytes(file), data)) AtomicFiles.replace(file, data);
+        } catch (IOException error) {
+            FeedLog.warn("Asset " + path + " could not be saved reason=" + error.getClass().getSimpleName());
+        }
+    }
+
+    private byte[] saved(String path) {
+        try {
+            byte[] data = Files.readAllBytes(copy(path));
+            FeedLog.info("Asset " + path + " source=saved bytes=" + data.length);
+            return data;
+        } catch (NoSuchFileException ignored) {
+            return null;
+        } catch (IOException error) {
+            FeedLog.warn("Asset " + path + " saved copy unreadable reason=" + error.getClass().getSimpleName());
+            return null;
+        }
     }
 
     static JSONArray sites(byte[] data) throws JSONException {
@@ -166,7 +211,9 @@ final class GitHubAssets {
             if (type != null && type.toLowerCase(Locale.ROOT).startsWith("text/html")) return null;
             try (InputStream input = request.getInputStream()) {
                 byte[] data = Configs.readBytes(input);
-                return data.length == 0 ? null : data;
+                // A cut-off download must not become the saved copy.
+                long length = request.getContentLengthLong();
+                return data.length == 0 || length >= 0 && length != data.length ? null : data;
             }
         } finally {
             request.disconnect();
