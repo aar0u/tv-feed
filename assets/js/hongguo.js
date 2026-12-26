@@ -2049,8 +2049,19 @@ export default class Hongguo extends Spider {
             vod_remarks: eps || hot,
             style: {type: 'rect', ratio: 0.75}
         };
+        // FongMi 沒有評分角標，分類頁靠 vod_year 顯示熱度
         if (hot && eps) card.vod_year = hot;
+        // 熱度多在 rec_text_item；它也可能放其他推薦語，只取標明熱度的
+        const recommend = text(v.rec_text_item && v.rec_text_item.RecommendText);
+        const heat = this.heat(/[热熱]度/.test(recommend) ? recommend : hot);
+        if (heat && eps) card.vod_score = heat;
         return card;
+    }
+
+    // 角標文字可能混有類型與演員（如「1461万 · 古装」），評分角標只放得下熱度
+    heat(label) {
+        const match = /[\d.]+[万亿萬億]/.exec(label);
+        return match ? match[0] + '热度' : '';
     }
 
     async getHtml(url) {
@@ -2091,26 +2102,34 @@ export default class Hongguo extends Spider {
         });
     }
 
-    matchesSeries(keyword, title) {
+    // 劇名末尾「第N季」之前的部分；標題沒有季別時回傳空字串
+    seriesName(title) {
         const match = /^(.+?)第[\d一二三四五六七八九十百零〇两兩]+[季部篇]$/.exec(title);
-        return !!match && text(match[1]) === keyword;
+        return match ? text(match[1]) : '';
     }
 
+    // 劇名含關鍵詞的系列補齊各季，並排在該系列首個結果的位置
     async searchSeries(keyword, list, version) {
-        if (!list.some((card) => this.matchesSeries(keyword, card.vod_name))) return {list};
-        const groups = await this.net.map(list, async (card) => {
-            if (!this.matchesSeries(keyword, card.vod_name)) return {list: [card]};
+        const leads = new Map();
+        for (const card of list) {
+            const name = this.seriesName(card.vod_name);
+            if (name.includes(keyword) && !leads.has(name)) leads.set(name, card);
+        }
+        if (!leads.size) return {list};
+        let msg;
+        const groups = await this.net.map([...leads.values()], async (card) => {
             try {
-                return {list: await this.seriesCards(card, version)};
+                return await this.seriesCards(card, version);
             } catch (error) {
                 this.checkGeneration(version);
-                return {list: [card], msg: '季別載入失敗：' + errorText(error)};
+                msg = '季別載入失敗：' + errorText(error);
+                return [card];
             }
         }, 2);
         const seen = new Set();
-        const failed = groups.find((group) => group.msg);
-        const result = {list: groups.flatMap((group) => group.list).filter((card) => !seen.has(card.vod_id) && seen.add(card.vod_id))};
-        if (failed) result.msg = failed.msg;
+        const result = {list: list.flatMap((card) => (groups.find((group) => group.some((c) => c.vod_id === card.vod_id)) || [card])
+            .filter((c) => !seen.has(c.vod_id) && seen.add(c.vod_id)))};
+        if (msg) result.msg = msg;
         return result;
     }
 
@@ -2132,10 +2151,14 @@ export default class Hongguo extends Spider {
                 this.checkGeneration(version);
             }
             const list = videos.filter((video) => video && Number(video.season_index) > 0 && Number(video.episode_cnt) > 0 && video.disable_play !== true)
-                .sort((a, b) => Number(a.season_index) - Number(b.season_index)).map((video) => this.toCard({
-                    series_id: video.series_id_str || video.series_id, series_name: video.title,
-                    series_cover: video.cover, episode_cnt: video.episode_cnt
-                })).filter(Boolean);
+                .sort((a, b) => Number(a.season_index) - Number(b.season_index)).map((video) => {
+                    const season = this.toCard({
+                        series_id: video.series_id_str || video.series_id, series_name: video.title,
+                        series_cover: video.cover, episode_cnt: video.episode_cnt
+                    });
+                    // 長標題會被截斷，季別放在角標才看得到
+                    return season && {...season, vod_remarks: '第' + Number(video.season_index) + '季 · ' + season.vod_remarks};
+                }).filter(Boolean);
             return list.length ? list : [card];
         });
     }
@@ -2160,16 +2183,22 @@ export default class Hongguo extends Spider {
         if (!object(item)) return null;
         const seriesId = text(item.series_id);
         if (!/^\d+$/.test(seriesId)) return null;
-        return {
+        // 集數→vod_remarks，熱度→vod_score（評分角標；不用 vod_year，網頁換源會拿它比對年份）
+        const hot = text(item.episode_right_text);
+        const eps = item.episode_cnt && String(item.episode_cnt) !== '0' ? '全' + item.episode_cnt + '集' : '';
+        const card = {
             vod_id: seriesId,
             vod_name: text(item.series_name || item.series_title) || '紅果短劇',
             vod_pic: this.picture(item.series_cover),
-            vod_remarks: text(item.episode_right_text) || (item.episode_cnt ? '全' + item.episode_cnt + '集' : ''),
+            vod_remarks: eps || hot,
             style: {
                 type: 'rect',
                 ratio: 0.75
             }
         };
+        const heat = this.heat(hot);
+        if (heat && eps) card.vod_score = heat;
+        return card;
     }
 
     picture(url) {
