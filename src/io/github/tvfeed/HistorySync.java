@@ -122,7 +122,8 @@ final class HistorySync implements FeedServer.Routes {
             FeedLog.info("History target exported records=" + current.targets.length());
             if (restore) {
                 failure = "The target device did not accept the history.";
-                String body = "config=" + encode(current.config.toString()) + "&targets=" + encode(old.targets.toString());
+                JSONArray send = keepNewer(rows(old.targets), rows(current.targets));
+                String body = "config=" + encode(current.config.toString()) + "&targets=" + encode(send.toString());
                 // Without force, FongMi only adds rows, so the next capture would bring back history deleted on another device.
                 if (!post(new URL(action(0) + "&force=true"), FORM, body, null).trim().equals("OK")) throw new IOException();
                 FeedLog.info("History forward accepted records=" + previous);
@@ -217,6 +218,22 @@ final class HistorySync implements FeedServer.Routes {
         String[] key = row.getString("key").split("@@@", 3);
         if (key.length < 2 || key[0].isEmpty() || key[1].isEmpty()) throw new IOException();
         return key[0] + "@@@" + key[1];
+    }
+
+    // Forward replaces the device's history, so a title watched there since keeps the device's row.
+    // Like FongMi, the same name is the same title and the later createTime wins.
+    private static JSONArray keepNewer(List<JSONObject> backup, List<JSONObject> device) throws IOException, JSONException {
+        JSONArray send = new JSONArray();
+        for (JSONObject row : backup) {
+            String id = rowId(row), name = row.optString("vodName");
+            JSONObject newest = row;
+            for (JSONObject other : device) {
+                boolean same = id.equals(rowId(other)) || !name.isEmpty() && name.equals(other.optString("vodName"));
+                if (same && other.getLong("createTime") > newest.getLong("createTime")) newest = other;
+            }
+            send.put(newest);
+        }
+        return send;
     }
 
     private static JSONArray merge(List<JSONObject> old, List<JSONObject> recent) throws IOException, JSONException {

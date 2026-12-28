@@ -20,7 +20,7 @@ public final class HistorySyncTest {
     private static final String FORM = "application/x-www-form-urlencoded";
     private static final String PREVIOUS = "{\"url\":\"http://127.0.0.1:18788/?playlist=0\",\"type\":0}";
     private static final String CURRENT = "{\"url\":\"http://127.0.0.1:18788/?playlist=1\",\"type\":0}";
-    private static final String RECENT = "[{\"key\":\"s@@@recent@@@2\",\"createTime\":20}]";
+    private static final String RECENT = "[{\"key\":\"s@@@recent@@@2\",\"vodName\":\"Watched here\",\"createTime\":20}]";
     private static final String OLD = "[{\"key\":\"s@@@old@@@1\",\"createTime\":10,\"opening\":-9223372036854775807},"
             + "{\"key\":\"s@@@deleted@@@1\",\"createTime\":25}]";
 
@@ -66,6 +66,16 @@ public final class HistorySyncTest {
             check(HistorySync.post(new URL("http", "127.0.0.1", server.port(), "/api/restore"), FORM, "", null).equals("OK"), "restore waits for callback on the same listener");
             check(restored.get().config.getString("url").equals(new JSONObject(CURRENT).getString("url")), "restore uses target device URL");
             check(restored.get().targets.similar(new JSONArray(OLD)), "restore sends backup rows unmodified, without reading its config");
+            HistorySync.Backup backup = saved.get();
+            String stale = "{\"key\":\"t@@@other@@@1\",\"vodName\":\"Watched here\",\"createTime\":10}";
+            String ahead = "{\"key\":\"s@@@recent@@@1\",\"createTime\":30}";
+            saved.set(new HistorySync.Backup(backup.config, new JSONArray("[" + stale + "]")));
+            history.run(true, server.port());
+            check(restored.get().targets.similar(new JSONArray(RECENT)), "restore keeps the device's newer row for the same title from another site");
+            saved.set(new HistorySync.Backup(backup.config, new JSONArray("[" + ahead + "]")));
+            history.run(true, server.port());
+            check(restored.get().targets.similar(new JSONArray("[" + ahead + "]")), "restore keeps the backup row when it is newer");
+            saved.set(backup);
             history.run(false, server.port());
             JSONArray merged = saved.get().targets;
             check(saved.get().config.similar(new JSONObject(CURRENT)), "capture remembers the last device config");
